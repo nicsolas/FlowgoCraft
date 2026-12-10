@@ -6,8 +6,28 @@ use zip::ZipArchive;
 /// Archivio ufficiale con i 127 schemi colori .fclr di Flowgorithm.
 const BUNDLED_SCHEMES_ZIP: &[u8] = include_bytes!("../all-color-schemes.zip");
 
+/// Stile esteso per una categoria di blocco (sfumatura, angolo, opacità).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockStyle {
+    pub gradient_enabled: bool,
+    pub extra_colors: Vec<Color32>,
+    pub angle_deg: f32,
+    pub opacity: f32,
+}
+
+impl Default for BlockStyle {
+    fn default() -> Self {
+        Self {
+            gradient_enabled: false,
+            extra_colors: Vec::new(),
+            angle_deg: 90.0,
+            opacity: 1.0,
+        }
+    }
+}
+
 /// Schema colori completo di Flowgorithm (mappa tutte le sezioni .fclr).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     pub name: String,
     pub category: String,
@@ -64,6 +84,21 @@ pub struct Palette {
     pub boolean: Color32,
     pub line_numbers_bg: Color32,
     pub line_numbers_text: Color32,
+    pub bg_image_path: Option<String>,
+    pub bg_opacity: f32,
+    pub end_fill: Color32,
+    pub end_border: Color32,
+    pub end_text: Color32,
+    pub style_start: BlockStyle,
+    pub style_end: BlockStyle,
+    pub style_declare: BlockStyle,
+    pub style_assign: BlockStyle,
+    pub style_input: BlockStyle,
+    pub style_output: BlockStyle,
+    pub style_decision: BlockStyle,
+    pub style_loop: BlockStyle,
+    pub style_call: BlockStyle,
+    pub style_comment: BlockStyle,
 }
 
 impl Palette {
@@ -125,6 +160,21 @@ impl Palette {
             boolean: Color32::from_rgb(60, 122, 122),
             line_numbers_bg: Color32::from_rgb(184, 224, 250),
             line_numbers_text: Color32::from_rgb(35, 55, 80),
+            bg_image_path: None,
+            bg_opacity: 0.85,
+            end_fill: Color32::from_rgb(240, 208, 255),
+            end_border: Color32::from_rgb(128, 96, 160),
+            end_text: Color32::BLACK,
+            style_start: BlockStyle::default(),
+            style_end: BlockStyle::default(),
+            style_declare: BlockStyle::default(),
+            style_assign: BlockStyle::default(),
+            style_input: BlockStyle::default(),
+            style_output: BlockStyle::default(),
+            style_decision: BlockStyle::default(),
+            style_loop: BlockStyle::default(),
+            style_call: BlockStyle::default(),
+            style_comment: BlockStyle::default(),
         }
     }
 
@@ -141,6 +191,9 @@ impl Palette {
         p.terminator = Color32::from_rgb(128, 64, 148);
         p.terminator_border = Color32::from_rgb(200, 150, 220);
         p.terminator_text = Color32::WHITE;
+        p.end_fill = p.terminator;
+        p.end_border = p.terminator_border;
+        p.end_text = p.terminator_text;
         p.declare = Color32::from_rgb(128, 120, 32);
         p.declare_border = Color32::from_rgb(210, 200, 90);
         p.declare_text = Color32::WHITE;
@@ -257,6 +310,50 @@ impl Palette {
             contrasting_text(loop_fill),
         );
 
+        let get_style = |secs: &[&str]| -> BlockStyle {
+            let mut st = BlockStyle::default();
+            for sec in secs {
+                let s = sec.to_ascii_lowercase();
+                if let Some(v) = values.get(&(s.clone(), "gradient".into())) {
+                    st.gradient_enabled = matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes");
+                }
+                if let Some(v) = values.get(&(s.clone(), "gradientangle".into())) {
+                    if let Ok(a) = v.trim().parse::<f32>() {
+                        st.angle_deg = a;
+                    }
+                }
+                if let Some(v) = values.get(&(s.clone(), "opacity".into())) {
+                    if let Ok(o) = v.trim().parse::<f32>() {
+                        st.opacity = o.clamp(0.0, 1.0);
+                    }
+                }
+                if let Some(v) = values.get(&(s.clone(), "gradientcolors".into())) {
+                    let cols: Vec<Color32> = v.split(',').filter_map(parse_color).collect();
+                    if !cols.is_empty() {
+                        st.extra_colors = cols;
+                    }
+                }
+                if st.gradient_enabled || !st.extra_colors.is_empty() || (st.opacity - 1.0).abs() > 1e-4 {
+                    break;
+                }
+            }
+            st
+        };
+
+        let bg_image_path = values
+            .get(&("page".into(), "image".into()))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let bg_opacity = values
+            .get(&("page".into(), "imageopacity".into()))
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .unwrap_or(0.85)
+            .clamp(0.0, 1.0);
+
+        let term_fill = get("Terminator", "Fill", fb.terminator);
+        let term_border = get("Terminator", "Border", fb.terminator_border);
+        let term_text = get("Terminator", "Text", fb.terminator_text);
+
         Ok(Self {
             name,
             category: category.to_string(),
@@ -269,9 +366,9 @@ impl Palette {
             window_text,
             line: get("Line", "Fill", fb.line),
             hover_line: get("Hover", "Fill", fb.hover_line),
-            terminator: get("Terminator", "Fill", fb.terminator),
-            terminator_border: get("Terminator", "Border", fb.terminator_border),
-            terminator_text: get("Terminator", "Text", fb.terminator_text),
+            terminator: term_fill,
+            terminator_border: term_border,
+            terminator_text: term_text,
             declare: get("Declare", "Fill", assign),
             declare_border: get("Declare", "Border", assign_border),
             declare_text: get("Declare", "Text", assign_text),
@@ -313,6 +410,21 @@ impl Palette {
             boolean: get("Boolean", "Fill", fb.boolean),
             line_numbers_bg: get("Line Numbers", "Fill", fb.line_numbers_bg),
             line_numbers_text: get("Line Numbers", "Text", fb.line_numbers_text),
+            bg_image_path,
+            bg_opacity,
+            end_fill: get("End", "Fill", term_fill),
+            end_border: get("End", "Border", term_border),
+            end_text: get("End", "Text", term_text),
+            style_start: get_style(&["Start", "Terminator"]),
+            style_end: get_style(&["End", "Terminator"]),
+            style_declare: get_style(&["Declare"]),
+            style_assign: get_style(&["Assign"]),
+            style_input: get_style(&["Input"]),
+            style_output: get_style(&["Output"]),
+            style_decision: get_style(&["If"]),
+            style_loop: get_style(&["Loop", "While", "For", "Do"]),
+            style_call: get_style(&["Call"]),
+            style_comment: get_style(&["Comment"]),
         })
     }
 }
@@ -423,5 +535,59 @@ mod tests {
         );
         assert!(palettes.iter().any(|p| p.name.contains("Windows 95")));
         assert!(palettes.iter().any(|p| p.name.contains("Altair")));
+    }
+
+    #[test]
+    fn parses_extended_fclr_with_bg_image_gradients_and_end() {
+        let fclr = r#"
+[Main]
+Name=Custom Extended
+Author=Test
+About=Test extended theme
+
+[Page]
+Fill=#101216
+Border=#40444C
+Text=#E6E8EC
+Image=/tmp/bg_test.png
+ImageOpacity=0.75
+
+[Terminator]
+Fill=#804094
+Border=#C896DC
+Text=#FFFFFF
+Opacity=0.90
+Gradient=true
+GradientAngle=45.0
+GradientColors=#FF00AA,#00CCFF
+
+[End]
+Fill=#225588
+Border=#88CCFF
+Text=#FFFFFF
+Opacity=0.80
+Gradient=false
+
+[Assign]
+Fill=#807820
+Border=#D2C85A
+Text=#FFFFFF
+Opacity=0.85
+Gradient=true
+GradientAngle=180.0
+GradientColors=#112233
+"#;
+        let p = Palette::from_fclr(fclr, "Fallback", "Importati").expect("should parse extended fclr");
+        assert_eq!(p.bg_image_path.as_deref(), Some("/tmp/bg_test.png"));
+        assert!((p.bg_opacity - 0.75).abs() < 0.01);
+        assert_eq!(p.end_fill, Color32::from_rgb(0x22, 0x55, 0x88));
+        assert!(p.style_start.gradient_enabled);
+        assert!((p.style_start.angle_deg - 45.0).abs() < 0.01);
+        assert_eq!(p.style_start.extra_colors.len(), 2);
+        assert!(!p.style_end.gradient_enabled);
+        assert!((p.style_end.opacity - 0.80).abs() < 0.01);
+        assert!(p.style_assign.gradient_enabled);
+        assert!((p.style_assign.angle_deg - 180.0).abs() < 0.01);
+        assert!(!p.style_declare.gradient_enabled);
     }
 }

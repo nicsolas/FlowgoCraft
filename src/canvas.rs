@@ -1,6 +1,24 @@
 use crate::model::{Function, InsertLocation, Statement, StmtKind};
-use crate::theme::{color_to_hex, Palette};
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
+use crate::theme::{color_to_hex, mix_color, BlockStyle, Palette};
+use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
+use std::sync::{Mutex, OnceLock};
+
+fn cached_bg_texture(ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+    static CACHE: OnceLock<Mutex<Option<(String, egui::TextureHandle)>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = lock.lock().ok()?;
+    if let Some((cached_path, tex)) = guard.as_ref() {
+        if cached_path == path {
+            return Some(tex.clone());
+        }
+    }
+    let img = image::open(path).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    let tex = ctx.load_texture("flowgocraft_bg_photo", color_image, egui::TextureOptions::LINEAR);
+    *guard = Some((path.to_string(), tex.clone()));
+    Some(tex)
+}
 
 /// Azione interattiva rilevata dal canvas del diagramma.
 #[derive(Clone, Debug)]
@@ -198,8 +216,19 @@ pub fn render_flowchart(
         ui.allocate_exact_size(Vec2::new(content_w, content_h), egui::Sense::click());
     let painter = ui.painter_at(canvas_rect);
 
-    // Sfondo pulito identico a Flowgorithm (niente griglia rumorosa)
+    // Sfondo pulito + eventuale foto di sfondo dal tema
     painter.rect_filled(canvas_rect, 0.0, palette.page);
+    if let Some(bg_path) = &palette.bg_image_path {
+        if let Some(tex) = cached_bg_texture(ui.ctx(), bg_path) {
+            let tint = Color32::from_white_alpha((palette.bg_opacity.clamp(0.0, 1.0) * 255.0) as u8);
+            painter.image(
+                tex.id(),
+                canvas_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                tint,
+            );
+        }
+    }
 
     let extra_x = ((content_w - (total_left + total_right)) * 0.5).max(0.0);
     let spine_x = canvas_rect.left() + total_left + extra_x;
@@ -213,7 +242,7 @@ pub fn render_flowchart(
         Pos2::new(spine_x, start_y + cfg.term_h * 0.5),
         Vec2::new(cfg.term_w.max(cfg.text_width(&func.display_header())), cfg.term_h),
     );
-    draw_terminator(&painter, start_rect, &func.display_header(), palette, &cfg);
+    draw_terminator(&painter, start_rect, &func.display_header(), palette, &cfg, false);
 
     let body_top = start_y + cfg.term_h;
     let body_end_y = draw_list(
@@ -237,7 +266,7 @@ pub fn render_flowchart(
         Pos2::new(spine_x, body_end_y + cfg.term_h * 0.5),
         Vec2::new(cfg.term_w.max(cfg.text_width(&end_label)), cfg.term_h),
     );
-    draw_terminator(&painter, end_rect, &end_label, palette, &cfg);
+    draw_terminator(&painter, end_rect, &end_label, palette, &cfg, true);
 
     let mut actions = Vec::new();
     let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -438,14 +467,17 @@ fn draw_stmt(
         Stroke::new(1.4 * cfg.zoom, border_col)
     };
 
+    let style = stmt_style(stmt, palette);
+    let text_col = with_opacity(text_col, style.opacity);
+    let stroke = Stroke::new(stroke.width, with_opacity(stroke.color, style.opacity));
+
     match &stmt.kind {
         StmtKind::Declare { .. } => {
             let rect = Rect::from_center_size(
                 Pos2::new(spine_x, top_y + cfg.node_h * 0.5),
                 Vec2::new(w, cfg.node_h),
             );
-            painter.rect_filled(rect, 0.0, fill);
-            painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+            draw_styled_rect(painter, rect, 0.0, fill, stroke, style);
             // Barre interne tipiche del blocco Dichiarazione di Flowgorithm
             let bar_x = rect.left() + 8.0 * cfg.zoom;
             let bar_y = rect.top() + 7.0 * cfg.zoom;
@@ -472,8 +504,7 @@ fn draw_stmt(
                 Pos2::new(spine_x, top_y + cfg.node_h * 0.5),
                 Vec2::new(w, cfg.node_h),
             );
-            painter.rect_filled(rect, 0.0, fill);
-            painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+            draw_styled_rect(painter, rect, 0.0, fill, stroke, style);
             painter.text(rect.center(), Align2::CENTER_CENTER, &label, cfg.font(), text_col);
             nodes.push(DrawnNode { id: stmt.id, rect });
             rect.bottom()
@@ -490,7 +521,7 @@ fn draw_stmt(
                 Pos2::new(rect.right() - skew, rect.bottom()),
                 Pos2::new(rect.left(), rect.bottom()),
             ];
-            painter.add(Shape::convex_polygon(pts, fill, stroke));
+            draw_styled_polygon(painter, &pts, rect.center(), fill, stroke, style);
             painter.text(rect.center(), Align2::CENTER_CENTER, &label, cfg.font(), text_col);
             nodes.push(DrawnNode { id: stmt.id, rect });
             rect.bottom()
@@ -500,8 +531,7 @@ fn draw_stmt(
                 Pos2::new(spine_x, top_y + cfg.node_h * 0.5),
                 Vec2::new(w + 16.0 * cfg.zoom, cfg.node_h),
             );
-            painter.rect_filled(rect, 0.0, fill);
-            painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+            draw_styled_rect(painter, rect, 0.0, fill, stroke, style);
             let inset = 8.0 * cfg.zoom;
             painter.line_segment(
                 [Pos2::new(rect.left() + inset, rect.top()), Pos2::new(rect.left() + inset, rect.bottom())],
@@ -520,8 +550,7 @@ fn draw_stmt(
                 Pos2::new(spine_x, top_y + cfg.node_h * 0.5),
                 Vec2::new(w, cfg.node_h),
             );
-            painter.rect_filled(rect, 4.0 * cfg.zoom, fill);
-            painter.rect_stroke(rect, 4.0 * cfg.zoom, stroke, egui::StrokeKind::Inside);
+            draw_styled_rect(painter, rect, 4.0 * cfg.zoom, fill, stroke, style);
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -547,7 +576,7 @@ fn draw_stmt(
                 Pos2::new(rect.left(), rect.bottom() - c),
                 Pos2::new(rect.left(), rect.top() + c),
             ];
-            painter.add(Shape::convex_polygon(pts, fill, stroke));
+            draw_styled_polygon(painter, &pts, rect.center(), fill, stroke, style);
             painter.text(rect.center(), Align2::CENTER_CENTER, &label, cfg.font(), text_col);
             nodes.push(DrawnNode { id: stmt.id, rect });
             rect.bottom()
@@ -566,7 +595,7 @@ fn draw_stmt(
                 Pos2::new(center.x, center.y + dh * 0.5),
                 Pos2::new(center.x - dw, center.y),
             ];
-            painter.add(Shape::convex_polygon(pts, fill, stroke));
+            draw_styled_polygon(painter, &pts, center, fill, stroke, style);
             painter.text(center, Align2::CENTER_CENTER, &label, cfg.font(), text_col);
             let d_rect = Rect::from_center_size(center, Vec2::new(dw * 2.0, dh));
             nodes.push(DrawnNode {
@@ -686,7 +715,7 @@ fn draw_stmt(
             let hw = (w * 0.56).max(72.0 * cfg.zoom);
             let hh = cfg.node_h;
             let center = Pos2::new(spine_x, top_y + hh * 0.5);
-            draw_hexagon(painter, center, hw, hh, fill, stroke);
+            draw_hexagon(painter, center, hw, hh, fill, stroke, style);
             painter.text(center, Align2::CENTER_CENTER, &label, cfg.font(), text_col);
             let h_rect = Rect::from_center_size(center, Vec2::new(hw * 2.0, hh));
             nodes.push(DrawnNode {
@@ -827,7 +856,7 @@ fn draw_stmt(
                 cfg.zoom,
             );
 
-            draw_hexagon(painter, hex_center, hw, hh, fill, stroke);
+            draw_hexagon(painter, hex_center, hw, hh, fill, stroke, style);
             painter.text(hex_center, Align2::CENTER_CENTER, &label, cfg.font(), text_col);
             let h_rect = Rect::from_center_size(hex_center, Vec2::new(hw * 2.0, hh));
             nodes.push(DrawnNode {
@@ -897,27 +926,171 @@ pub fn stmt_colors(stmt: &Statement, p: &Palette) -> (Color32, Color32, Color32)
     }
 }
 
+fn with_opacity(c: Color32, opacity: f32) -> Color32 {
+    let a = ((c.a() as f32) * opacity.clamp(0.0, 1.0)).round() as u8;
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
+fn sample_gradient(stops: &[Color32], t: f32) -> Color32 {
+    if stops.is_empty() {
+        return Color32::TRANSPARENT;
+    }
+    if stops.len() == 1 {
+        return stops[0];
+    }
+    let t = t.clamp(0.0, 1.0);
+    let segments = (stops.len() - 1) as f32;
+    let scaled = t * segments;
+    let idx = (scaled.floor() as usize).min(stops.len() - 2);
+    let local_t = scaled - idx as f32;
+    mix_color(stops[idx], stops[idx + 1], local_t)
+}
+
+fn rounded_rect_polygon(rect: Rect, rounding: f32) -> Vec<Pos2> {
+    let r = rounding.min(rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
+    if r <= 0.5 {
+        return vec![
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ];
+    }
+    let steps = 8usize;
+    let corners = [
+        (Pos2::new(rect.right() - r, rect.top() + r), -std::f32::consts::FRAC_PI_2, 0.0_f32),
+        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0_f32, std::f32::consts::FRAC_PI_2),
+        (Pos2::new(rect.left() + r, rect.bottom() - r), std::f32::consts::FRAC_PI_2, std::f32::consts::PI),
+        (Pos2::new(rect.left() + r, rect.top() + r), std::f32::consts::PI, std::f32::consts::TAU - std::f32::consts::FRAC_PI_2),
+    ];
+    let mut pts = Vec::with_capacity(corners.len() * (steps + 1));
+    for (center, start_a, end_a) in corners {
+        for i in 0..=steps {
+            let a = start_a + (end_a - start_a) * (i as f32 / steps as f32);
+            pts.push(Pos2::new(center.x + r * a.cos(), center.y + r * a.sin()));
+        }
+    }
+    pts
+}
+
+fn draw_styled_polygon(
+    painter: &egui::Painter,
+    pts: &[Pos2],
+    center: Pos2,
+    base_fill: Color32,
+    stroke: Stroke,
+    style: &BlockStyle,
+) {
+    let opacity = style.opacity.clamp(0.0, 1.0);
+    if style.gradient_enabled && !style.extra_colors.is_empty() {
+        let mut stops = Vec::with_capacity(1 + style.extra_colors.len());
+        stops.push(base_fill);
+        stops.extend_from_slice(&style.extra_colors);
+
+        let rad = style.angle_deg.to_radians();
+        let dir = Vec2::new(rad.cos(), rad.sin());
+        let mut min_proj = f32::INFINITY;
+        let mut max_proj = f32::NEG_INFINITY;
+        for &pt in pts {
+            let proj = (pt - center).dot(dir);
+            min_proj = min_proj.min(proj);
+            max_proj = max_proj.max(proj);
+        }
+        let span = (max_proj - min_proj).max(1e-4);
+        let color_at = |pt: Pos2| -> Color32 {
+            let t = ((pt - center).dot(dir) - min_proj) / span;
+            with_opacity(sample_gradient(&stops, t), opacity)
+        };
+
+        let mut mesh = Mesh::default();
+        mesh.colored_vertex(center, color_at(center));
+        for &pt in pts {
+            mesh.colored_vertex(pt, color_at(pt));
+        }
+        let n = pts.len() as u32;
+        for i in 0..n {
+            let next = (i + 1) % n;
+            mesh.add_triangle(0, 1 + i, 1 + next);
+        }
+        painter.add(Shape::mesh(mesh));
+        painter.add(Shape::closed_line(pts.to_vec(), stroke));
+    } else {
+        painter.add(Shape::convex_polygon(
+            pts.to_vec(),
+            with_opacity(base_fill, opacity),
+            stroke,
+        ));
+    }
+}
+
+fn draw_styled_rect(
+    painter: &egui::Painter,
+    rect: Rect,
+    rounding: f32,
+    base_fill: Color32,
+    stroke: Stroke,
+    style: &BlockStyle,
+) {
+    let opacity = style.opacity.clamp(0.0, 1.0);
+    if style.gradient_enabled && !style.extra_colors.is_empty() {
+        let pts = rounded_rect_polygon(rect, rounding);
+        draw_styled_polygon(painter, &pts, rect.center(), base_fill, stroke, style);
+    } else {
+        painter.rect_filled(rect, rounding, with_opacity(base_fill, opacity));
+        painter.rect_stroke(rect, rounding, stroke, egui::StrokeKind::Inside);
+    }
+}
+
+fn stmt_style<'a>(stmt: &Statement, palette: &'a Palette) -> &'a BlockStyle {
+    static DEFAULT_STYLE: OnceLock<BlockStyle> = OnceLock::new();
+    match &stmt.kind {
+        StmtKind::Declare { .. } => &palette.style_declare,
+        StmtKind::Assign { .. } => &palette.style_assign,
+        StmtKind::Input { .. } => &palette.style_input,
+        StmtKind::Output { .. } => &palette.style_output,
+        StmtKind::If { .. } => &palette.style_decision,
+        StmtKind::While { .. } | StmtKind::For { .. } | StmtKind::Do { .. } => &palette.style_loop,
+        StmtKind::Call { .. }
+        | StmtKind::TurtleForward { .. }
+        | StmtKind::TurtleTurn { .. }
+        | StmtKind::TurtleHome => &palette.style_call,
+        StmtKind::Comment { .. } => &palette.style_comment,
+        StmtKind::Breakpoint { .. } => DEFAULT_STYLE.get_or_init(BlockStyle::default),
+    }
+}
+
 fn draw_terminator(
     painter: &egui::Painter,
     rect: Rect,
     text: &str,
     palette: &Palette,
     cfg: &LayoutConfig,
+    is_end: bool,
 ) {
+    let (fill, border, text_col, style) = if is_end {
+        (
+            palette.end_fill,
+            palette.end_border,
+            palette.end_text,
+            &palette.style_end,
+        )
+    } else {
+        (
+            palette.terminator,
+            palette.terminator_border,
+            palette.terminator_text,
+            &palette.style_start,
+        )
+    };
     let rounding = (rect.height() * 0.5).min(24.0 * cfg.zoom);
-    painter.rect_filled(rect, rounding, palette.terminator);
-    painter.rect_stroke(
-        rect,
-        rounding,
-        Stroke::new(1.5 * cfg.zoom, palette.terminator_border),
-        egui::StrokeKind::Inside,
-    );
+    let stroke = Stroke::new(1.5 * cfg.zoom, with_opacity(border, style.opacity));
+    draw_styled_rect(painter, rect, rounding, fill, stroke, style);
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
         text,
         cfg.font(),
-        palette.terminator_text,
+        with_opacity(text_col, style.opacity),
     );
 }
 
@@ -928,6 +1101,7 @@ fn draw_hexagon(
     hh: f32,
     fill: Color32,
     stroke: Stroke,
+    style: &BlockStyle,
 ) {
     let tip = (hh * 0.45).min(hw * 0.35);
     let pts = vec![
@@ -938,7 +1112,7 @@ fn draw_hexagon(
         Pos2::new(center.x - hw + tip, center.y + hh * 0.5),
         Pos2::new(center.x - hw, center.y),
     ];
-    painter.add(Shape::convex_polygon(pts, fill, stroke));
+    draw_styled_polygon(painter, &pts, center, fill, stroke, style);
 }
 
 fn draw_arrow_line(
@@ -1052,7 +1226,7 @@ pub fn draw_mini_shape(
             painter.add(Shape::convex_polygon(pts, fill, stroke));
         }
         "while" | "for" | "do" => {
-            draw_hexagon(painter, r.center(), r.width() * 0.5, r.height(), fill, stroke);
+            draw_hexagon(painter, r.center(), r.width() * 0.5, r.height(), fill, stroke, &palette.style_loop);
         }
         "declare" => {
             painter.rect_filled(r, 0.0, fill);
