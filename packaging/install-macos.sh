@@ -46,9 +46,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
   <key>CFBundleIdentifier</key>
   <string>io.github.nicsolas.flowgocraft</string>
   <key>CFBundleVersion</key>
-  <string>0.6.0</string>
+  <string>0.6.1</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.6.0</string>
+  <string>0.6.1</string>
   <key>CFBundleExecutable</key>
   <string>flowgocraft</string>
   <key>CFBundlePackageType</key>

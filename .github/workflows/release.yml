@@ -107,8 +107,8 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name == 'main' && 'v0.6.0' || github.ref_name }}
-          name: FlowgoCraft ${{ github.ref_name == 'main' && 'v0.6.0' || github.ref_name }}
+          tag_name: ${{ github.ref_name == 'main' && 'v0.6.1' || github.ref_name }}
+          name: FlowgoCraft ${{ github.ref_name == 'main' && 'v0.6.1' || github.ref_name }}
           body: |
             ## Installazione rapida (Windows, macOS e Linux)
 
@@ -127,12 +127,9 @@ jobs:
             2. **Installazione completa** (icona + `.desktop` nel menu e Scrivania + associazione `.fprg`): `./install.sh`.
             3. **Portable**: `./flowgocraft`.
 
-            ### Novità v0.6.0 — School Edition (Didattica + Auto-Grader)
-            - **Evidenziazione della cella modificata in tempo reale**: durante l'esecuzione passo-passo (`F10`), la cella di Matrice 2D (`mat[i][j]`), l'elemento di Array 1D (`v[i]`) o la variabile scalare appena modificata si illumina automaticamente nella Finestra Variabili.
-            - **Tabella di Traccia automatica (`Traccia`)**: nuova scheda nel pannello destro che registra l'evoluzione passo-passo di tutte le variabili e dell'output, con pulsante **Esporta CSV…** per Excel e Google Fogli.
-            - **Auto-Grader per docenti (GUI + CLI `--grade`)**: definisci suite di test `.fctest.json` da `Programma → Test automatici (Auto-Grader)…` oppure valuta un'intera classe in 1 secondo da terminale con `flowgocraft --grade suite.fctest.json consegne/*.fprg --csv voti.csv`.
-            - **Scheda stampabile per Google Classroom**: `File → Esporta scheda stampabile (.html / PDF / PNG)…` genera una scheda completa con diagramma SVG, Tabella di Traccia, Console e pulsanti **Stampa / Salva PDF** e **Scarica PNG (2× HD)**.
-            - **Kit Docente (`examples/`)**: primi esercizi `.fprg` e suite `.fctest.json` pronti all'uso.
+            ### Novità v0.6.1 — Temi `.fclr` estesi (PR #1 di @dekujfan-cpu)
+            - **Supporto temi `.fclr` estesi**: immagini di sfondo personalizzate (`Image` / `ImageOpacity` in `[Page]`), gradienti multi-colore orientabili (`Gradient`, `GradientAngle`, `GradientColors`), opacità per blocco (`Opacity`) e stile separato per il blocco `Fine` (`[End]`).
+            - Include tutte le funzionalità di `v0.6.0` School Edition (evidenziazione celle modificate, Tabella di Traccia CSV, Auto-Grader GUI + `--grade`, scheda stampabile HTML/PDF/PNG 2×).
           files: |
             artifacts/flowgocraft-linux-x86_64.tar.gz
             artifacts/flowgocraft-windows-x86_64.zip
