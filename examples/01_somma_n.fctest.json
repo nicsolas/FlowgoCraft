@@ -4,22 +4,27 @@
     {
       "name": "n = 1",
       "inputs": ["1"],
-      "expected_contains": ["1"]
+      "expected_contains": ["1"],
+      "weight": 1.0
     },
     {
       "name": "n = 5 (atteso 15)",
       "inputs": ["5"],
-      "expected_contains": ["15"]
+      "expected_contains": ["15"],
+      "weight": 2.0
     },
     {
       "name": "n = 10 (atteso 55)",
       "inputs": ["10"],
-      "expected_contains": ["55"]
+      "expected_contains": ["55"],
+      "weight": 2.0
     },
     {
       "name": "n = 100 (atteso 5050)",
       "inputs": ["100"],
-      "expected_contains": ["5050"]
+      "expected_contains": ["5050"],
+      "weight": 3.0,
+      "expected_pattern": "*5050$"
     }
   ]
 }
