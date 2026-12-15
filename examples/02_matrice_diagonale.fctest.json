@@ -4,7 +4,9 @@
     {
       "name": "Diagonale principale 1 + 4 + 9 = 14",
       "inputs": [],
-      "expected_contains": ["14"]
+      "expected_contains": ["14"],
+      "weight": 2.0,
+      "numeric_tolerance": 0.001
     }
   ]
 }
