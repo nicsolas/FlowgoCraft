@@ -26,6 +26,129 @@ impl Default for BlockStyle {
     }
 }
 
+#[allow(dead_code)]
+impl BlockStyle {
+    /// Restituisce `true` se lo stile coincide con i valori predefiniti (nessuna sfumatura né opacità ridotta).
+    pub fn is_default(&self) -> bool {
+        !self.gradient_enabled
+            && self.extra_colors.is_empty()
+            && (self.angle_deg - 90.0).abs() <= 1e-3
+            && (self.opacity - 1.0).abs() <= 1e-3
+    }
+
+    /// Restituisce `true` se la sfumatura è attiva e dispone di almeno un colore extra.
+    pub fn has_active_gradient(&self) -> bool {
+        self.gradient_enabled && !self.extra_colors.is_empty()
+    }
+}
+
+/// Categorie di blocchi che supportano `BlockStyle` esteso (`.fclr` + editor tema).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlockStyleKind {
+    Start,
+    End,
+    Declare,
+    Assign,
+    Input,
+    Output,
+    Decision,
+    Loop,
+    Call,
+    Comment,
+}
+
+#[allow(dead_code)]
+impl BlockStyleKind {
+    pub const ALL: [Self; 10] = [
+        Self::Start,
+        Self::End,
+        Self::Declare,
+        Self::Assign,
+        Self::Input,
+        Self::Output,
+        Self::Decision,
+        Self::Loop,
+        Self::Call,
+        Self::Comment,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::End => "end",
+            Self::Declare => "declare",
+            Self::Assign => "assign",
+            Self::Input => "input",
+            Self::Output => "output",
+            Self::Decision => "decision",
+            Self::Loop => "loop",
+            Self::Call => "call",
+            Self::Comment => "comment",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "start" | "terminator" => Some(Self::Start),
+            "end" => Some(Self::End),
+            "declare" => Some(Self::Declare),
+            "assign" => Some(Self::Assign),
+            "input" => Some(Self::Input),
+            "output" => Some(Self::Output),
+            "decision" | "if" => Some(Self::Decision),
+            "loop" | "while" | "for" | "do" => Some(Self::Loop),
+            "call" => Some(Self::Call),
+            "comment" => Some(Self::Comment),
+            _ => None,
+        }
+    }
+
+    pub fn fclr_section(self) -> &'static str {
+        match self {
+            Self::Start => "Start",
+            Self::End => "End",
+            Self::Declare => "Declare",
+            Self::Assign => "Assign",
+            Self::Input => "Input",
+            Self::Output => "Output",
+            Self::Decision => "If",
+            Self::Loop => "Loop",
+            Self::Call => "Call",
+            Self::Comment => "Comment",
+        }
+    }
+
+    pub fn label_it(self) -> &'static str {
+        match self {
+            Self::Start => "Inizio",
+            Self::End => "Fine",
+            Self::Declare => "Dichiarazione",
+            Self::Assign => "Assegnazione",
+            Self::Input => "Lettura (Input)",
+            Self::Output => "Scrittura (Output)",
+            Self::Decision => "Condizione (Se)",
+            Self::Loop => "Cicli",
+            Self::Call => "Chiamata",
+            Self::Comment => "Commento",
+        }
+    }
+
+    pub fn label_en(self) -> &'static str {
+        match self {
+            Self::Start => "Start",
+            Self::End => "End",
+            Self::Declare => "Declare",
+            Self::Assign => "Assign",
+            Self::Input => "Input",
+            Self::Output => "Output",
+            Self::Decision => "Decision (If)",
+            Self::Loop => "Loops",
+            Self::Call => "Call",
+            Self::Comment => "Comment",
+        }
+    }
+}
+
 /// Schema colori completo di Flowgorithm (mappa tutte le sezioni .fclr).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
@@ -230,6 +353,208 @@ impl Palette {
         luminance(self.window) < 0.45
     }
 
+    pub fn block_style(&self, kind: BlockStyleKind) -> &BlockStyle {
+        match kind {
+            BlockStyleKind::Start => &self.style_start,
+            BlockStyleKind::End => &self.style_end,
+            BlockStyleKind::Declare => &self.style_declare,
+            BlockStyleKind::Assign => &self.style_assign,
+            BlockStyleKind::Input => &self.style_input,
+            BlockStyleKind::Output => &self.style_output,
+            BlockStyleKind::Decision => &self.style_decision,
+            BlockStyleKind::Loop => &self.style_loop,
+            BlockStyleKind::Call => &self.style_call,
+            BlockStyleKind::Comment => &self.style_comment,
+        }
+    }
+
+    pub fn block_style_mut(&mut self, kind: BlockStyleKind) -> &mut BlockStyle {
+        match kind {
+            BlockStyleKind::Start => &mut self.style_start,
+            BlockStyleKind::End => &mut self.style_end,
+            BlockStyleKind::Declare => &mut self.style_declare,
+            BlockStyleKind::Assign => &mut self.style_assign,
+            BlockStyleKind::Input => &mut self.style_input,
+            BlockStyleKind::Output => &mut self.style_output,
+            BlockStyleKind::Decision => &mut self.style_decision,
+            BlockStyleKind::Loop => &mut self.style_loop,
+            BlockStyleKind::Call => &mut self.style_call,
+            BlockStyleKind::Comment => &mut self.style_comment,
+        }
+    }
+
+    /// Indica se la palette utilizza proprietà estese `.fclr` (sfondo immagine, `End` distinto o `BlockStyle` non predefiniti).
+    #[allow(dead_code)]
+    pub fn has_extended_styles(&self) -> bool {
+        self.bg_image_path.is_some()
+            || self.end_fill != self.terminator
+            || self.end_border != self.terminator_border
+            || self.end_text != self.terminator_text
+            || BlockStyleKind::ALL
+                .iter()
+                .any(|&kind| !self.block_style(kind).is_default())
+    }
+
+    /// Esporta la palette in formato `.fclr` (inclusi campi estesi `Image`, `[End]`, sfumature e opacità).
+    #[allow(dead_code)]
+    pub fn to_fclr(&self) -> String {
+        let mut out = String::new();
+        out.push_str("[Main]\n");
+        out.push_str(&format!("Name={}\n", self.name));
+        if !self.author.is_empty() {
+            out.push_str(&format!("Author={}\n", self.author));
+        }
+        if !self.about.is_empty() {
+            out.push_str(&format!("About={}\n", self.about));
+        }
+        out.push_str("\n[Page]\n");
+        out.push_str(&format!("Fill={}\n", color_to_hex(self.page)));
+        out.push_str(&format!("Border={}\n", color_to_hex(self.page_border)));
+        out.push_str(&format!("Text={}\n", color_to_hex(self.page_text)));
+        if let Some(ref img) = self.bg_image_path {
+            if !img.trim().is_empty() {
+                out.push_str(&format!("Image={}\n", img.trim()));
+                out.push_str(&format!(
+                    "ImageOpacity={:.2}\n",
+                    self.bg_opacity.clamp(0.0, 1.0)
+                ));
+            }
+        }
+        out.push_str("\n[Window]\n");
+        out.push_str(&format!("Fill={}\n", color_to_hex(self.window)));
+        out.push_str(&format!("Text={}\n", color_to_hex(self.window_text)));
+        out.push_str("\n[Line]\n");
+        out.push_str(&format!("Fill={}\n", color_to_hex(self.line)));
+        out.push_str("\n[Hover]\n");
+        out.push_str(&format!("Fill={}\n", color_to_hex(self.hover_line)));
+
+        let write_style = |out: &mut String, style: &BlockStyle| {
+            if !style.is_default() {
+                out.push_str(&format!("Opacity={:.2}\n", style.opacity.clamp(0.0, 1.0)));
+                out.push_str(&format!(
+                    "Gradient={}\n",
+                    if style.gradient_enabled {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                ));
+                out.push_str(&format!("GradientAngle={:.1}\n", style.angle_deg));
+                if !style.extra_colors.is_empty() {
+                    let cols: Vec<String> = style
+                        .extra_colors
+                        .iter()
+                        .copied()
+                        .map(color_to_hex)
+                        .collect();
+                    out.push_str(&format!("GradientColors={}\n", cols.join(",")));
+                }
+            }
+        };
+
+        let sections: [(&str, Color32, Color32, Color32, Option<&BlockStyle>); 11] = [
+            (
+                "Terminator",
+                self.terminator,
+                self.terminator_border,
+                self.terminator_text,
+                None,
+            ),
+            (
+                "End",
+                self.end_fill,
+                self.end_border,
+                self.end_text,
+                Some(&self.style_end),
+            ),
+            (
+                "Declare",
+                self.declare,
+                self.declare_border,
+                self.declare_text,
+                Some(&self.style_declare),
+            ),
+            (
+                "Assign",
+                self.assign,
+                self.assign_border,
+                self.assign_text,
+                Some(&self.style_assign),
+            ),
+            (
+                "Input",
+                self.input,
+                self.input_border,
+                self.input_text,
+                Some(&self.style_input),
+            ),
+            (
+                "Output",
+                self.output,
+                self.output_border,
+                self.output_text,
+                Some(&self.style_output),
+            ),
+            (
+                "If",
+                self.decision,
+                self.decision_border,
+                self.decision_text,
+                Some(&self.style_decision),
+            ),
+            (
+                "Loop",
+                self.loop_fill,
+                self.loop_border,
+                self.loop_text,
+                Some(&self.style_loop),
+            ),
+            (
+                "Call",
+                self.call_fill,
+                self.call_border,
+                self.call_text,
+                Some(&self.style_call),
+            ),
+            (
+                "Comment",
+                self.comment_fill,
+                self.comment_border,
+                self.comment_text,
+                Some(&self.style_comment),
+            ),
+            (
+                "Breakpoint",
+                self.breakpoint_fill,
+                self.breakpoint_border,
+                self.breakpoint_text,
+                None,
+            ),
+        ];
+
+        for (sec, fill, border, text, style) in sections {
+            out.push_str(&format!("\n[{sec}]\n"));
+            out.push_str(&format!("Fill={}\n", color_to_hex(fill)));
+            out.push_str(&format!("Border={}\n", color_to_hex(border)));
+            out.push_str(&format!("Text={}\n", color_to_hex(text)));
+            if let Some(st) = style {
+                write_style(&mut out, st);
+            }
+        }
+
+        if !self.style_start.is_default() {
+            out.push_str("\n[Start]\n");
+            write_style(&mut out, &self.style_start);
+        }
+
+        out.push_str("\n[Selected]\n");
+        out.push_str(&format!("Fill={}\n", color_to_hex(self.selected)));
+        out.push_str("\n[Executing]\n");
+        out.push_str(&format!("Fill={}\n", color_to_hex(self.executing)));
+        out.push_str(&format!("Border={}\n", color_to_hex(self.executing_border)));
+        out
+    }
+
     pub fn from_fclr(text: &str, fallback_name: &str, category: &str) -> Result<Self, String> {
         let cleaned = text.trim_start_matches('\u{feff}');
         let mut section = String::new();
@@ -315,7 +640,8 @@ impl Palette {
             for sec in secs {
                 let s = sec.to_ascii_lowercase();
                 if let Some(v) = values.get(&(s.clone(), "gradient".into())) {
-                    st.gradient_enabled = matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes");
+                    st.gradient_enabled =
+                        matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes");
                 }
                 if let Some(v) = values.get(&(s.clone(), "gradientangle".into())) {
                     if let Ok(a) = v.trim().parse::<f32>() {
@@ -333,7 +659,10 @@ impl Palette {
                         st.extra_colors = cols;
                     }
                 }
-                if st.gradient_enabled || !st.extra_colors.is_empty() || (st.opacity - 1.0).abs() > 1e-4 {
+                if st.gradient_enabled
+                    || !st.extra_colors.is_empty()
+                    || (st.opacity - 1.0).abs() > 1e-4
+                {
                     break;
                 }
             }
@@ -577,7 +906,8 @@ Gradient=true
 GradientAngle=180.0
 GradientColors=#112233
 "#;
-        let p = Palette::from_fclr(fclr, "Fallback", "Importati").expect("should parse extended fclr");
+        let p =
+            Palette::from_fclr(fclr, "Fallback", "Importati").expect("should parse extended fclr");
         assert_eq!(p.bg_image_path.as_deref(), Some("/tmp/bg_test.png"));
         assert!((p.bg_opacity - 0.75).abs() < 0.01);
         assert_eq!(p.end_fill, Color32::from_rgb(0x22, 0x55, 0x88));
@@ -589,5 +919,37 @@ GradientColors=#112233
         assert!(p.style_assign.gradient_enabled);
         assert!((p.style_assign.angle_deg - 180.0).abs() < 0.01);
         assert!(!p.style_declare.gradient_enabled);
+        assert!(p.has_extended_styles());
+        assert!(!Palette::classic().has_extended_styles());
+    }
+
+    #[test]
+    fn block_style_accessors_and_fclr_roundtrip() {
+        let mut p = Palette::classic();
+        p.end_fill = Color32::from_rgb(0x12, 0x34, 0x56);
+        p.bg_image_path = Some("/tmp/wallpaper.png".into());
+        p.bg_opacity = 0.65;
+        let assign_style = p.block_style_mut(BlockStyleKind::Assign);
+        assign_style.gradient_enabled = true;
+        assign_style.angle_deg = 135.0;
+        assign_style.opacity = 0.85;
+        assign_style.extra_colors = vec![
+            Color32::from_rgb(0xFF, 0xAA, 0x00),
+            Color32::from_rgb(0x00, 0x88, 0xFF),
+        ];
+
+        for kind in BlockStyleKind::ALL {
+            assert_eq!(BlockStyleKind::from_key(kind.key()), Some(kind));
+        }
+
+        let exported = p.to_fclr();
+        let reparsed = Palette::from_fclr(&exported, "Fallback", "Custom").expect("roundtrip fclr");
+        assert_eq!(reparsed.end_fill, p.end_fill);
+        assert_eq!(reparsed.bg_image_path, p.bg_image_path);
+        assert!((reparsed.bg_opacity - 0.65).abs() < 0.02);
+        assert!(reparsed.style_assign.gradient_enabled);
+        assert!((reparsed.style_assign.angle_deg - 135.0).abs() < 0.1);
+        assert!((reparsed.style_assign.opacity - 0.85).abs() < 0.02);
+        assert_eq!(reparsed.style_assign.extra_colors.len(), 2);
     }
 }
