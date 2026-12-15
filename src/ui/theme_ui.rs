@@ -178,7 +178,8 @@ impl FlowApp {
                             let cat_lbl = lang.category_label(&cat);
                             egui::CollapsingHeader::new(format!("{cat_lbl} ({})", list.len()))
                                 .id_salt(format!("theme_cat_{cat}"))
-                                .default_open(cat == "Predefiniti" || is_filtered)
+                                .default_open(cat == "Predefiniti")
+                                .open(is_filtered.then_some(true))
                                 .show(ui, |ui| {
                                     for p in list {
                                         ui.horizontal(|ui| {
