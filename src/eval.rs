@@ -334,6 +334,16 @@ pub struct TraceRow {
     pub output: String,
 }
 
+/// Istantanea di uno stack frame per la visualizzazione live dello stack di chiamate.
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StackFrameSnapshot {
+    pub function_name: String,
+    pub depth: usize,
+    /// Variabili locali del frame: `(nome, etichetta_tipo, valore_formattato)`.
+    pub locals: Vec<(String, String, String)>,
+}
+
 /// Interprete passo-passo completo di Flowgorithm.
 pub struct Interpreter {
     pub call_stack: Vec<StackFrame>,
@@ -351,6 +361,7 @@ pub struct Interpreter {
     /// Tabella di Traccia automatica passo-passo (max 2.000 righe).
     pub trace_log: Vec<TraceRow>,
     rng_state: u64,
+    sync_call_depth: usize,
 }
 
 impl Interpreter {
@@ -386,7 +397,48 @@ impl Interpreter {
             last_written: None,
             trace_log: Vec::new(),
             rng_state: seed ^ 0x9E37_79B9_7F4A_7C15,
+            sync_call_depth: 0,
         }
+    }
+
+    /// Restituisce un'istantanea dello stack di chiamate dal basso (`Main`, depth 0)
+    /// verso l'alto (frame attivo corrente), con le variabili locali di ogni frame.
+    #[allow(dead_code)]
+    pub fn call_stack_snapshot(&self) -> Vec<StackFrameSnapshot> {
+        self.call_stack
+            .iter()
+            .enumerate()
+            .map(|(depth, frame)| {
+                let locals = frame
+                    .var_order
+                    .iter()
+                    .filter_map(|key| {
+                        let entry = frame.vars.get(key)?;
+                        let type_label = match &entry.value {
+                            Value::Array(_, items) => {
+                                format!("{}[{}]", entry.var_type.label_it(), items.len())
+                            }
+                            Value::Matrix(_, grid) => {
+                                let rows = grid.len();
+                                let cols = grid.first().map_or(0, Vec::len);
+                                format!("{}[{}][{}]", entry.var_type.label_it(), rows, cols)
+                            }
+                            _ => entry.var_type.label_it().to_string(),
+                        };
+                        Some((
+                            entry.display_name.clone(),
+                            type_label,
+                            entry.value.display_string(),
+                        ))
+                    })
+                    .collect();
+                StackFrameSnapshot {
+                    function_name: frame.func_name.clone(),
+                    depth,
+                    locals,
+                }
+            })
+            .collect()
     }
 
     fn record_trace(&mut self, stmt_text: String, output: String) {
@@ -558,7 +610,7 @@ impl Interpreter {
             self.fail(msg.clone());
             return StepResult::Error(msg);
         }
-        if self.call_stack.len() > 256 {
+        if self.call_stack.len() + self.sync_call_depth > 256 {
             let msg = "Errore di Stack Overflow: troppe chiamate ricorsive annidate.".to_string();
             self.fail(msg.clone());
             return StepResult::Error(msg);
@@ -1363,13 +1415,23 @@ fn parse_direct_call(raw: &str) -> Option<(String, Vec<String>)> {
         match ch {
             '"' => in_str = !in_str,
             '(' | '[' if !in_str => depth += 1,
-            ')' | ']' if !in_str => depth -= 1,
+            ')' | ']' if !in_str => {
+                depth -= 1;
+                // Se la parentesi tonda iniziale si chiude prima della fine (es. `Fib(n-1) + Fib(n-2)`),
+                // non è una singola chiamata diretta.
+                if depth < 0 {
+                    return None;
+                }
+            }
             ',' if !in_str && depth == 0 => {
                 args.push(inner[start..i].trim().to_string());
                 start = i + 1;
             }
             _ => {}
         }
+    }
+    if depth != 0 || in_str {
+        return None;
     }
     args.push(inner[start..].trim().to_string());
     Some((name.to_string(), args))
@@ -2020,8 +2082,18 @@ impl<'a> ExprParser<'a> {
                             func.params.len()
                         ));
                     }
-                    let mut sub = Interpreter::start(self.program);
+                    let next_sync_depth = self.interp.sync_call_depth + 1;
+                    if next_sync_depth > 32
+                        || self.interp.call_stack.len() + next_sync_depth > 256
+                    {
+                        return Err(
+                            "Errore di Stack Overflow: troppe chiamate ricorsive annidate.".into(),
+                        );
+                    }
+                    let mut sub = Box::new(Interpreter::start(self.program));
                     sub.rng_state = self.interp.rng_state;
+                    sub.steps = self.interp.steps;
+                    sub.sync_call_depth = next_sync_depth;
                     let mut frame = StackFrame::new(func.name.clone(), fidx);
                     for (p, v) in func.params.iter().zip(args.iter().cloned()) {
                         let coerced = if p.is_array || p.is_matrix {
@@ -2053,6 +2125,7 @@ impl<'a> ExprParser<'a> {
                         }
                     }
                     self.interp.rng_state = sub.rng_state;
+                    self.interp.steps = sub.steps;
                     self.interp.console.extend(sub.console);
                     if let Some(rt) = func.return_type {
                         let rv = sub
@@ -2332,5 +2405,786 @@ mod tests {
         assert!(csv.starts_with("Passo,Istruzione,"));
         assert!(csv.contains("mat[2][2] = 9"));
         assert!(csv.contains("Somma diagonale principale (3x3): 14"));
+    }
+
+    #[test]
+    fn recursive_factorial_tracks_call_stack_snapshot_mid_recursion() {
+        use crate::model::Parameter;
+
+        let mut prog = Program::new();
+        let mut f_fact = Function {
+            name: "Fattoriale".into(),
+            params: vec![Parameter {
+                name: "n".into(),
+                var_type: VarType::Integer,
+                is_array: false,
+                is_matrix: false,
+            }],
+            return_type: Some(VarType::Integer),
+            return_var: "ris".into(),
+            body: Vec::new(),
+        };
+
+        let s_if = prog.alloc_id();
+        let s_base = prog.alloc_id();
+        let s_decl_tmp = prog.alloc_id();
+        let s_rec = prog.alloc_id();
+        let s_mul = prog.alloc_id();
+        f_fact.body.push(Statement::new(
+            s_if,
+            StmtKind::If {
+                condition: "n <= 1".into(),
+                true_branch: vec![Statement::new(
+                    s_base,
+                    StmtKind::Assign {
+                        variable: "ris".into(),
+                        expression: "1".into(),
+                    },
+                )],
+                false_branch: vec![
+                    Statement::new(
+                        s_decl_tmp,
+                        StmtKind::Declare {
+                            names: vec!["sub".into()],
+                            var_type: VarType::Integer,
+                            is_array: false,
+                            array_size: String::new(),
+                            array_cols: String::new(),
+                        },
+                    ),
+                    Statement::new(
+                        s_rec,
+                        StmtKind::Assign {
+                            variable: "sub".into(),
+                            expression: "Fattoriale(n - 1)".into(),
+                        },
+                    ),
+                    Statement::new(
+                        s_mul,
+                        StmtKind::Assign {
+                            variable: "ris".into(),
+                            expression: "n * sub".into(),
+                        },
+                    ),
+                ],
+            },
+        ));
+        prog.functions.push(f_fact);
+
+        let d_ans = prog.alloc_id();
+        let a_call = prog.alloc_id();
+        let o_res = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_ans,
+                StmtKind::Declare {
+                    names: vec!["ans".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                a_call,
+                StmtKind::Assign {
+                    variable: "ans".into(),
+                    expression: "Fattoriale(5)".into(),
+                },
+            ),
+            Statement::new(
+                o_res,
+                StmtKind::Output {
+                    expression: "ans".into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        let mut interp = Interpreter::start(&prog);
+        let initial_snap = interp.call_stack_snapshot();
+        assert_eq!(initial_snap.len(), 1);
+        assert_eq!(initial_snap[0].function_name, "Main");
+        assert_eq!(initial_snap[0].depth, 0);
+        assert!(initial_snap[0].locals.is_empty());
+
+        let mut peak_snapshot: Vec<StackFrameSnapshot> = Vec::new();
+        loop {
+            match interp.step(&prog) {
+                StepResult::Continue => {
+                    let snap = interp.call_stack_snapshot();
+                    if snap.len() > peak_snapshot.len() {
+                        peak_snapshot = snap;
+                    }
+                }
+                StepResult::Finished => break,
+                other => panic!("Esito inatteso in Fattoriale(5): {other:?}"),
+            }
+        }
+
+        // 1 frame Main + 5 frame Fattoriale(5..=1) = 6 frame totali
+        assert_eq!(peak_snapshot.len(), 6);
+        assert_eq!(peak_snapshot[0].function_name, "Main");
+        assert_eq!(peak_snapshot[0].depth, 0);
+        assert_eq!(
+            peak_snapshot[0].locals,
+            vec![("ans".into(), "Intero".into(), "(non assegnata)".into())]
+        );
+
+        for (depth, expected_n) in (1..=5).zip((1..=5).rev()) {
+            let frame = &peak_snapshot[depth];
+            assert_eq!(frame.function_name, "Fattoriale");
+            assert_eq!(frame.depth, depth);
+            assert!(
+                frame
+                    .locals
+                    .iter()
+                    .any(|(name, ty, val)| name == "n" && ty == "Intero" && val == &expected_n.to_string()),
+                "Frame depth={depth} atteso n={expected_n}, trovato {:?}",
+                frame.locals
+            );
+        }
+
+        assert_eq!(interp.console.last().unwrap().text, "120");
+        let final_snap = interp.call_stack_snapshot();
+        assert_eq!(final_snap.len(), 1);
+        assert_eq!(final_snap[0].function_name, "Main");
+        assert_eq!(
+            final_snap[0].locals,
+            vec![("ans".into(), "Intero".into(), "120".into())]
+        );
+    }
+
+    #[test]
+    fn recursive_fibonacci_step_and_expression_forms() {
+        use crate::model::Parameter;
+
+        // 1) Forma Flowgorithm a chiamate dirette (stack visibile passo-passo)
+        let mut prog = Program::new();
+        let mut f_fib = Function {
+            name: "Fib".into(),
+            params: vec![Parameter {
+                name: "n".into(),
+                var_type: VarType::Integer,
+                is_array: false,
+                is_matrix: false,
+            }],
+            return_type: Some(VarType::Integer),
+            return_var: "ris".into(),
+            body: Vec::new(),
+        };
+        let s_if = prog.alloc_id();
+        let s_base = prog.alloc_id();
+        let s_decl = prog.alloc_id();
+        let s_a = prog.alloc_id();
+        let s_b = prog.alloc_id();
+        let s_sum = prog.alloc_id();
+        f_fib.body.push(Statement::new(
+            s_if,
+            StmtKind::If {
+                condition: "n <= 1".into(),
+                true_branch: vec![Statement::new(
+                    s_base,
+                    StmtKind::Assign {
+                        variable: "ris".into(),
+                        expression: "n".into(),
+                    },
+                )],
+                false_branch: vec![
+                    Statement::new(
+                        s_decl,
+                        StmtKind::Declare {
+                            names: vec!["a".into(), "b".into()],
+                            var_type: VarType::Integer,
+                            is_array: false,
+                            array_size: String::new(),
+                            array_cols: String::new(),
+                        },
+                    ),
+                    Statement::new(
+                        s_a,
+                        StmtKind::Assign {
+                            variable: "a".into(),
+                            expression: "Fib(n - 1)".into(),
+                        },
+                    ),
+                    Statement::new(
+                        s_b,
+                        StmtKind::Assign {
+                            variable: "b".into(),
+                            expression: "Fib(n - 2)".into(),
+                        },
+                    ),
+                    Statement::new(
+                        s_sum,
+                        StmtKind::Assign {
+                            variable: "ris".into(),
+                            expression: "a + b".into(),
+                        },
+                    ),
+                ],
+            },
+        ));
+        prog.functions.push(f_fib);
+
+        let d_out = prog.alloc_id();
+        let c_out = prog.alloc_id();
+        let p_out = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_out,
+                StmtKind::Declare {
+                    names: vec!["f".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                c_out,
+                StmtKind::Assign {
+                    variable: "f".into(),
+                    expression: "Fib(6)".into(),
+                },
+            ),
+            Statement::new(
+                p_out,
+                StmtKind::Output {
+                    expression: "f".into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        let mut interp = Interpreter::start(&prog);
+        let mut max_depth = 0usize;
+        let mut saw_nested_fib_locals = false;
+        loop {
+            match interp.step(&prog) {
+                StepResult::Continue => {
+                    let snap = interp.call_stack_snapshot();
+                    if let Some(top) = snap.last() {
+                        max_depth = max_depth.max(top.depth);
+                    }
+                    // Verifica che lungo il ramo sinistro Fib(6)->Fib(5)->...->Fib(1) siano tutti presenti
+                    if snap.len() == 7 {
+                        let ns: Vec<String> = snap[1..]
+                            .iter()
+                            .filter_map(|fr| {
+                                fr.locals
+                                    .iter()
+                                    .find(|(k, _, _)| k == "n")
+                                    .map(|(_, _, v)| v.clone())
+                            })
+                            .collect();
+                        if ns == vec!["6", "5", "4", "3", "2", "1"] {
+                            saw_nested_fib_locals = true;
+                        }
+                    }
+                }
+                StepResult::Finished => break,
+                other => panic!("Esito inatteso in Fib(6): {other:?}"),
+            }
+        }
+        assert_eq!(max_depth, 6);
+        assert!(saw_nested_fib_locals);
+        assert_eq!(interp.console.last().unwrap().text, "8");
+
+        // 2) Forma compatta in espressione `ris = Fib(n - 1) + Fib(n - 2)` (verifica fix parse_direct_call)
+        let mut prog2 = Program::new();
+        let mut f_fib2 = Function {
+            name: "Fib".into(),
+            params: vec![Parameter {
+                name: "n".into(),
+                var_type: VarType::Integer,
+                is_array: false,
+                is_matrix: false,
+            }],
+            return_type: Some(VarType::Integer),
+            return_var: "ris".into(),
+            body: Vec::new(),
+        };
+        let i1 = prog2.alloc_id();
+        let i2 = prog2.alloc_id();
+        let i3 = prog2.alloc_id();
+        f_fib2.body.push(Statement::new(
+            i1,
+            StmtKind::If {
+                condition: "n <= 1".into(),
+                true_branch: vec![Statement::new(
+                    i2,
+                    StmtKind::Assign {
+                        variable: "ris".into(),
+                        expression: "n".into(),
+                    },
+                )],
+                false_branch: vec![Statement::new(
+                    i3,
+                    StmtKind::Assign {
+                        variable: "ris".into(),
+                        expression: "Fib(n - 1) + Fib(n - 2)".into(),
+                    },
+                )],
+            },
+        ));
+        prog2.functions.push(f_fib2);
+        let o2 = prog2.alloc_id();
+        prog2.functions[0].body = vec![Statement::new(
+            o2,
+            StmtKind::Output {
+                expression: "Fib(7)".into(),
+                newline: true,
+            },
+        )];
+        let out = run_with_inputs(&prog2, &[]);
+        assert_eq!(out.last().unwrap(), "13");
+    }
+
+    #[test]
+    fn matrix_2d_passed_to_function_with_rows_cols_and_snapshot() {
+        use crate::model::Parameter;
+
+        let mut prog = Program::new();
+
+        // Funzione utente: SommaMatrice(m[][]) -> somma elementi usando Rows(m) e Cols(m)
+        let mut f_sum = Function {
+            name: "SommaMatrice".into(),
+            params: vec![Parameter {
+                name: "m".into(),
+                var_type: VarType::Integer,
+                is_array: true,
+                is_matrix: true,
+            }],
+            return_type: Some(VarType::Integer),
+            return_var: "tot".into(),
+            body: Vec::new(),
+        };
+        let s_decl = prog.alloc_id();
+        let s_init = prog.alloc_id();
+        let s_for_r = prog.alloc_id();
+        let s_for_c = prog.alloc_id();
+        let s_acc = prog.alloc_id();
+        f_sum.body = vec![
+            Statement::new(
+                s_decl,
+                StmtKind::Declare {
+                    names: vec!["r".into(), "c".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                s_init,
+                StmtKind::Assign {
+                    variable: "tot".into(),
+                    expression: "0".into(),
+                },
+            ),
+            Statement::new(
+                s_for_r,
+                StmtKind::For {
+                    variable: "r".into(),
+                    start: "0".into(),
+                    end: "Rows(m) - 1".into(),
+                    direction: ForDirection::Increasing,
+                    step: "1".into(),
+                    body: vec![Statement::new(
+                        s_for_c,
+                        StmtKind::For {
+                            variable: "c".into(),
+                            start: "0".into(),
+                            end: "Cols(m) - 1".into(),
+                            direction: ForDirection::Increasing,
+                            step: "1".into(),
+                            body: vec![Statement::new(
+                                s_acc,
+                                StmtKind::Assign {
+                                    variable: "tot".into(),
+                                    expression: "tot + m[r][c]".into(),
+                                },
+                            )],
+                        },
+                    )],
+                },
+            ),
+        ];
+        prog.functions.push(f_sum);
+
+        let d_mat = prog.alloc_id();
+        let d_vars = prog.alloc_id();
+        let f_r = prog.alloc_id();
+        let f_c = prog.alloc_id();
+        let a_cell = prog.alloc_id();
+        let a_call = prog.alloc_id();
+        let o_line = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_mat,
+                StmtKind::Declare {
+                    names: vec!["grid".into()],
+                    var_type: VarType::Integer,
+                    is_array: true,
+                    array_size: "3".into(),
+                    array_cols: "4".into(),
+                },
+            ),
+            Statement::new(
+                d_vars,
+                StmtKind::Declare {
+                    names: vec!["i".into(), "j".into(), "s".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                f_r,
+                StmtKind::For {
+                    variable: "i".into(),
+                    start: "0".into(),
+                    end: "Righe(grid) - 1".into(),
+                    direction: ForDirection::Increasing,
+                    step: "1".into(),
+                    body: vec![Statement::new(
+                        f_c,
+                        StmtKind::For {
+                            variable: "j".into(),
+                            start: "0".into(),
+                            end: "Colonne(grid) - 1".into(),
+                            direction: ForDirection::Increasing,
+                            step: "1".into(),
+                            body: vec![Statement::new(
+                                a_cell,
+                                StmtKind::Assign {
+                                    variable: "grid[i][j]".into(),
+                                    expression: "i * 4 + j + 1".into(),
+                                },
+                            )],
+                        },
+                    )],
+                },
+            ),
+            Statement::new(
+                a_call,
+                StmtKind::Assign {
+                    variable: "s".into(),
+                    expression: "SommaMatrice(grid)".into(),
+                },
+            ),
+            Statement::new(
+                o_line,
+                StmtKind::Output {
+                    expression: "Rows(grid) & \"x\" & Cols(grid) & \"=\" & Size(grid) & \":\" & s"
+                        .into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        let mut interp = Interpreter::start(&prog);
+        let mut saw_matrix_in_callee_snapshot = false;
+        loop {
+            match interp.step(&prog) {
+                StepResult::Continue => {
+                    let snap = interp.call_stack_snapshot();
+                    if snap.len() == 2
+                        && snap[1].function_name == "SommaMatrice"
+                        && snap[1]
+                            .locals
+                            .iter()
+                            .any(|(n, ty, _)| n == "m" && ty == "Intero[3][4]")
+                    {
+                        saw_matrix_in_callee_snapshot = true;
+                    }
+                }
+                StepResult::Finished => break,
+                other => panic!("Errore inatteso su matrice 2D: {other:?}"),
+            }
+        }
+        assert!(saw_matrix_in_callee_snapshot);
+        // Somma dei numeri da 1 a 12 = 78
+        assert_eq!(interp.console.last().unwrap().text, "3x4=12:78");
+    }
+
+    #[test]
+    fn matrix_and_array_out_of_bounds_report_runtime_errors() {
+        // Scrittura fuori intervallo su riga della matrice 2x3
+        let mut prog = Program::new();
+        let d1 = prog.alloc_id();
+        let a1 = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d1,
+                StmtKind::Declare {
+                    names: vec!["m".into()],
+                    var_type: VarType::Integer,
+                    is_array: true,
+                    array_size: "2".into(),
+                    array_cols: "3".into(),
+                },
+            ),
+            Statement::new(
+                a1,
+                StmtKind::Assign {
+                    variable: "m[2][0]".into(),
+                    expression: "99".into(),
+                },
+            ),
+        ];
+        let mut interp = Interpreter::start(&prog);
+        let mut err = None;
+        loop {
+            match interp.step(&prog) {
+                StepResult::Continue => {}
+                StepResult::Error(e) => {
+                    err = Some(e);
+                    break;
+                }
+                StepResult::Finished => break,
+                other => panic!("Esito inatteso: {other:?}"),
+            }
+        }
+        let err_msg = err.expect("Atteso errore fuori intervallo su m[2][0]");
+        assert!(err_msg.contains("fuori intervallo"));
+        assert!(interp.finished);
+        assert!(interp.error.is_some());
+        assert_eq!(interp.console.last().unwrap().kind, ConsoleKind::Error);
+
+        // Lettura fuori intervallo su colonna della matrice 2x3
+        let mut prog2 = Program::new();
+        let d2 = prog2.alloc_id();
+        let o2 = prog2.alloc_id();
+        prog2.functions[0].body = vec![
+            Statement::new(
+                d2,
+                StmtKind::Declare {
+                    names: vec!["m".into()],
+                    var_type: VarType::Integer,
+                    is_array: true,
+                    array_size: "2".into(),
+                    array_cols: "3".into(),
+                },
+            ),
+            Statement::new(
+                o2,
+                StmtKind::Output {
+                    expression: "m[0][3]".into(),
+                    newline: true,
+                },
+            ),
+        ];
+        let mut interp2 = Interpreter::start(&prog2);
+        let mut err2 = None;
+        while !interp2.finished {
+            if let StepResult::Error(e) = interp2.step(&prog2) {
+                err2 = Some(e);
+            }
+        }
+        assert!(err2.unwrap().contains("fuori intervallo"));
+
+        // Indice negativo su matrice e array
+        let mut prog3 = Program::new();
+        let d3 = prog3.alloc_id();
+        let a3 = prog3.alloc_id();
+        prog3.functions[0].body = vec![
+            Statement::new(
+                d3,
+                StmtKind::Declare {
+                    names: vec!["v".into()],
+                    var_type: VarType::Integer,
+                    is_array: true,
+                    array_size: "3".into(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                a3,
+                StmtKind::Assign {
+                    variable: "v[-1]".into(),
+                    expression: "5".into(),
+                },
+            ),
+        ];
+        let mut interp3 = Interpreter::start(&prog3);
+        let mut err3 = None;
+        while !interp3.finished {
+            if let StepResult::Error(e) = interp3.step(&prog3) {
+                err3 = Some(e);
+            }
+        }
+        assert!(err3.unwrap().contains("negativo"));
+    }
+
+    #[test]
+    fn infinite_loop_hits_step_limit_and_reports_error() {
+        let mut prog = Program::new();
+        let w = prog.alloc_id();
+        let a = prog.alloc_id();
+        prog.functions[0].body = vec![Statement::new(
+            w,
+            StmtKind::While {
+                condition: "true".into(),
+                body: vec![Statement::new(
+                    a,
+                    StmtKind::Assign {
+                        variable: "x".into(),
+                        expression: "1".into(),
+                    },
+                )],
+            },
+        )];
+
+        let mut interp = Interpreter::start(&prog);
+        let mut err = None;
+        while !interp.finished {
+            if let StepResult::Error(e) = interp.step(&prog) {
+                err = Some(e);
+            }
+        }
+        let msg = err.expect("Atteso errore di limite passaggi su ciclo infinito");
+        assert!(msg.contains("100.000"));
+        assert!(interp.steps > 100_000);
+        assert!(interp.finished);
+        assert_eq!(interp.error.as_deref(), Some(msg.as_str()));
+        assert_eq!(interp.console.last().unwrap().kind, ConsoleKind::Error);
+    }
+
+    #[test]
+    fn infinite_recursion_hits_stack_overflow_guard() {
+        use crate::model::Parameter;
+
+        // 1) Ricorsione infinita diretta
+        let mut prog = Program::new();
+        let mut f_inf = Function {
+            name: "Boom".into(),
+            params: vec![Parameter {
+                name: "n".into(),
+                var_type: VarType::Integer,
+                is_array: false,
+                is_matrix: false,
+            }],
+            return_type: Some(VarType::Integer),
+            return_var: "r".into(),
+            body: Vec::new(),
+        };
+        let s1 = prog.alloc_id();
+        f_inf.body.push(Statement::new(
+            s1,
+            StmtKind::Assign {
+                variable: "r".into(),
+                expression: "Boom(n + 1)".into(),
+            },
+        ));
+        prog.functions.push(f_inf);
+        let c1 = prog.alloc_id();
+        prog.functions[0].body = vec![Statement::new(
+            c1,
+            StmtKind::Assign {
+                variable: "x".into(),
+                expression: "Boom(1)".into(),
+            },
+        )];
+        let mut interp = Interpreter::start(&prog);
+        let mut err = None;
+        while !interp.finished {
+            if let StepResult::Error(e) = interp.step(&prog) {
+                err = Some(e);
+            }
+        }
+        assert!(err.unwrap().contains("Stack Overflow"));
+
+        // 2) Ricorsione infinita dentro un'espressione `1 + Boom2(n + 1)`
+        let mut prog2 = Program::new();
+        let mut f_inf2 = Function {
+            name: "Boom2".into(),
+            params: vec![Parameter {
+                name: "n".into(),
+                var_type: VarType::Integer,
+                is_array: false,
+                is_matrix: false,
+            }],
+            return_type: Some(VarType::Integer),
+            return_var: "r".into(),
+            body: Vec::new(),
+        };
+        let s2 = prog2.alloc_id();
+        f_inf2.body.push(Statement::new(
+            s2,
+            StmtKind::Assign {
+                variable: "r".into(),
+                expression: "1 + Boom2(n + 1)".into(),
+            },
+        ));
+        prog2.functions.push(f_inf2);
+        let c2 = prog2.alloc_id();
+        prog2.functions[0].body = vec![Statement::new(
+            c2,
+            StmtKind::Output {
+                expression: "Boom2(1)".into(),
+                newline: true,
+            },
+        )];
+        let mut interp2 = Interpreter::start(&prog2);
+        let mut err2 = None;
+        while !interp2.finished {
+            if let StepResult::Error(e) = interp2.step(&prog2) {
+                err2 = Some(e);
+            }
+        }
+        assert!(err2.unwrap().contains("Stack Overflow"));
+    }
+
+    #[test]
+    fn runtime_errors_are_reported_cleanly() {
+        let prog = Program::new();
+        let mut interp = Interpreter::start(&prog);
+        assert!(interp.eval_expr("10 / 0", &prog).unwrap_err().contains("Divisione per zero"));
+        assert!(interp.eval_expr("10 % 0", &prog).unwrap_err().contains("Modulo per zero"));
+        assert!(interp.eval_expr("Sqrt(-4)", &prog).unwrap_err().contains("negativo"));
+        assert!(interp
+            .eval_expr("nonEsiste + 1", &prog)
+            .unwrap_err()
+            .contains("non è stata dichiarata"));
+        assert!(interp
+            .eval_expr("FunzioneIgnota(1)", &prog)
+            .unwrap_err()
+            .contains("sconosciuta"));
+
+        // Variabile dichiarata ma non inizializzata
+        let mut prog_uninit = Program::new();
+        let d = prog_uninit.alloc_id();
+        let o = prog_uninit.alloc_id();
+        prog_uninit.functions[0].body = vec![
+            Statement::new(
+                d,
+                StmtKind::Declare {
+                    names: vec!["z".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                o,
+                StmtKind::Output {
+                    expression: "z + 1".into(),
+                    newline: true,
+                },
+            ),
+        ];
+        let mut interp_u = Interpreter::start(&prog_uninit);
+        let mut err_u = None;
+        while !interp_u.finished {
+            if let StepResult::Error(e) = interp_u.step(&prog_uninit) {
+                err_u = Some(e);
+            }
+        }
+        assert!(err_u.unwrap().contains("non ha ancora un valore"));
+        assert_eq!(interp_u.console.last().unwrap().kind, ConsoleKind::Error);
     }
 }
