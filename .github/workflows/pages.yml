@@ -1,0 +1,76 @@
+name: Deploy WebAssembly to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "index.html"
+      - "Trunk.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build WASM
+    runs-on: ubuntu-latest
+    outputs:
+      has_index: ${{ steps.check.outputs.has_index }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for index.html
+        id: check
+        run: |
+          if [ -f index.html ]; then
+            echo "has_index=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_index=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::index.html not found; skipping WASM build and GitHub Pages deployment."
+          fi
+      - name: Setup Rust toolchain (wasm32)
+        if: steps.check.outputs.has_index == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache Cargo artifacts
+        if: steps.check.outputs.has_index == 'true'
+        uses: Swatinem/rust-cache@v2
+      - name: Install Trunk
+        if: steps.check.outputs.has_index == 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      - name: Build WebAssembly bundle
+        if: steps.check.outputs.has_index == 'true'
+        run: trunk build --release --public-url /FlowgoCraft/
+      - name: Upload Pages artifact
+        if: steps.check.outputs.has_index == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: needs.build.outputs.has_index == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
