@@ -1,0 +1,1147 @@
+mod dialogs;
+mod export;
+mod grader_ui;
+pub mod i18n;
+mod panels;
+mod theme_ui;
+mod toolbar;
+
+use crate::canvas::{render_flowchart, CanvasAction};
+use crate::codegen::CodeLang;
+use crate::cpp_import::import_cpp;
+use crate::eval::{Interpreter, StepResult};
+use crate::grader::{SuiteReport, TestSuite};
+use crate::model::{
+    read_text_lossy, InsertLocation, Parameter, Program, Statement, StmtKind, VarType,
+};
+use crate::settings::{AppSettings, CustomPaletteColors};
+use crate::theme::{load_all_palettes, Palette};
+use crate::ui::i18n::Lang;
+use crate::ui::theme_ui::ThemeBrightnessFilter;
+use crate::updater::{self, ReleaseInfo, CURRENT_VERSION};
+use eframe::egui::{self, Pos2, Vec2};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
+
+const APP_ICON_RGBA: &[u8] = include_bytes!("../../packaging/icon_64.rgba");
+
+enum UpdateMsg {
+    Checked(Result<Option<ReleaseInfo>, String>),
+    Installed(Result<(), String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ExecutionSpeed {
+    Instant,
+    Fast,
+    #[default]
+    Normal,
+    Slow,
+}
+
+impl ExecutionSpeed {
+    fn delay_ms(self) -> u64 {
+        match self {
+            Self::Instant => 0,
+            Self::Fast => 140,
+            Self::Normal => 420,
+            Self::Slow => 850,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RightPanelTab {
+    Variables,
+    Trace,
+    Code,
+    Turtle,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct InsertPopup {
+    pub(crate) loc: InsertLocation,
+    pub(crate) pos: Pos2,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ContextMenu {
+    pub(crate) stmt_id: Option<usize>,
+    pub(crate) pos: Pos2,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct StmtEditor {
+    pub(crate) stmt_id: usize,
+    pub(crate) kind: StmtKind,
+    pub(crate) names_text: String,
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct FunctionEditor {
+    pub(crate) editing_idx: Option<usize>,
+    pub(crate) name: String,
+    pub(crate) params: Vec<Parameter>,
+    pub(crate) has_return: bool,
+    pub(crate) return_type: VarType,
+    pub(crate) return_var: String,
+    pub(crate) new_param_name: String,
+    pub(crate) new_param_type: VarType,
+    pub(crate) new_param_array: bool,
+    pub(crate) new_param_matrix: bool,
+    pub(crate) error: Option<String>,
+}
+
+fn window_title(lang: Lang, exam_mode: bool) -> String {
+    if exam_mode {
+        format!(
+            "FlowgoCraft v{CURRENT_VERSION} — [{}]",
+            lang.tr().exam_badge
+        )
+    } else {
+        format!("FlowgoCraft v{CURRENT_VERSION}")
+    }
+}
+
+pub fn run(initial_file: Option<PathBuf>, exam_mode: bool) -> eframe::Result<()> {
+    let icon = egui::IconData {
+        rgba: APP_ICON_RGBA.to_vec(),
+        width: 64,
+        height: 64,
+    };
+    let title = window_title(Lang::default(), exam_mode);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_app_id("flowgocraft")
+            .with_icon(std::sync::Arc::new(icon))
+            .with_inner_size([1380.0, 860.0])
+            .with_min_inner_size([920.0, 600.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "FlowgoCraft",
+        options,
+        Box::new(move |cc| Ok(Box::new(FlowApp::new(cc, initial_file, exam_mode)))),
+    )
+}
+
+pub struct FlowApp {
+    pub(crate) program: Program,
+    pub(crate) undo_stack: Vec<Program>,
+    pub(crate) redo_stack: Vec<Program>,
+    pub(crate) clipboard: Option<Statement>,
+    pub(crate) current_func: usize,
+    pub(crate) selected_stmt: Option<usize>,
+    pub(crate) zoom: f32,
+
+    // Lingua interfaccia utente (IT / EN)
+    pub lang: Lang,
+
+    // Modalità Verifica (blocca Codifica, importazione C++ e AI/MCP)
+    pub(crate) exam_mode: bool,
+    pub(crate) exam_locked: bool,
+
+    // Esecuzione
+    pub(crate) interp: Option<Interpreter>,
+    pub(crate) running_auto: bool,
+    pub(crate) paused: bool,
+    pub(crate) speed: ExecutionSpeed,
+    pub(crate) console_input: String,
+    pub(crate) console_input_error: Option<String>,
+    pub(crate) console_focus_needed: bool,
+    pub(crate) chat_mode: bool,
+
+    // Pannelli
+    pub(crate) show_right_panel: bool,
+    pub(crate) show_variables: bool,
+    pub(crate) show_console: bool,
+    pub(crate) show_code: bool,
+    pub(crate) show_turtle: bool,
+    pub(crate) right_layout: RightPanelTab,
+
+    // Codifica
+    pub(crate) code_lang: CodeLang,
+    pub(crate) code_line_numbers: bool,
+    pub(crate) code_colored: bool,
+    pub(crate) code_spaced: bool,
+
+    // Temi
+    pub(crate) palettes: Vec<Palette>,
+    pub(crate) palette: Palette,
+    pub(crate) palette_customized: bool,
+    pub(crate) show_theme_picker: bool,
+    pub(crate) theme_search: String,
+    pub(crate) theme_brightness: ThemeBrightnessFilter,
+    pub(crate) show_theme_editor: bool,
+
+    // Popup e modali
+    pub(crate) insert_popup: Option<InsertPopup>,
+    pub(crate) context_menu: Option<ContextMenu>,
+    pub(crate) stmt_editor: Option<StmtEditor>,
+    pub(crate) show_func_manager: bool,
+    pub(crate) func_editor: Option<FunctionEditor>,
+    pub(crate) show_program_info: bool,
+    pub(crate) show_about: bool,
+    pub(crate) show_help: bool,
+    pub(crate) show_mcp_info: bool,
+    pub(crate) show_update_modal: bool,
+    pub(crate) show_grader: bool,
+
+    // Auto-Grader / Test automatici
+    pub(crate) grader_suite: TestSuite,
+    pub(crate) grader_report: Option<SuiteReport>,
+    pub(crate) grader_new_name: String,
+    pub(crate) grader_new_inputs: String,
+    pub(crate) grader_new_expected: String,
+
+    // Auto-updater GitHub
+    pub(crate) auto_check_updates: bool,
+    update_rx: Option<Receiver<UpdateMsg>>,
+    pub(crate) available_update: Option<ReleaseInfo>,
+    pub(crate) update_status: String,
+    pub(crate) update_busy: bool,
+
+    // Documento e stato
+    pub(crate) file_path: Option<PathBuf>,
+    pub(crate) dirty: bool,
+    pub(crate) status: String,
+}
+
+impl FlowApp {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_file: Option<PathBuf>,
+        exam_mode: bool,
+    ) -> Self {
+        let lang = Lang::default();
+        let t = lang.tr();
+        let saved = AppSettings::load();
+        let palettes = load_all_palettes();
+        let mut palette = palettes
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(&saved.theme_name))
+            .cloned()
+            .unwrap_or_else(|| palettes.first().cloned().unwrap_or_else(Palette::classic));
+        let palette_customized = if let Some(custom) = &saved.custom_colors {
+            custom.apply_to(&mut palette);
+            true
+        } else {
+            false
+        };
+        let speed = match saved.speed_idx {
+            0 => ExecutionSpeed::Instant,
+            1 => ExecutionSpeed::Fast,
+            3 => ExecutionSpeed::Slow,
+            _ => ExecutionSpeed::Normal,
+        };
+        let right_layout = if exam_mode && saved.right_tab_idx == 1 {
+            RightPanelTab::Variables
+        } else {
+            match saved.right_tab_idx {
+                1 => RightPanelTab::Code,
+                2 => RightPanelTab::Turtle,
+                3 => RightPanelTab::Trace,
+                _ => RightPanelTab::Variables,
+            }
+        };
+
+        let mut app = Self {
+            program: Program::new(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            clipboard: None,
+            current_func: 0,
+            selected_stmt: None,
+            zoom: saved.zoom,
+            lang,
+            exam_mode,
+            exam_locked: exam_mode,
+            interp: None,
+            running_auto: false,
+            paused: false,
+            speed,
+            console_input: String::new(),
+            console_input_error: None,
+            console_focus_needed: false,
+            chat_mode: saved.chat_mode,
+            show_right_panel: saved.show_right_panel,
+            show_variables: true,
+            show_console: saved.show_console,
+            show_code: right_layout == RightPanelTab::Code,
+            show_turtle: right_layout == RightPanelTab::Turtle,
+            right_layout,
+            code_lang: saved.code_lang,
+            code_line_numbers: saved.code_line_numbers,
+            code_colored: saved.code_colored,
+            code_spaced: saved.code_spaced,
+            palettes,
+            palette,
+            palette_customized,
+            show_theme_picker: false,
+            theme_search: String::new(),
+            theme_brightness: ThemeBrightnessFilter::All,
+            show_theme_editor: false,
+            insert_popup: None,
+            context_menu: None,
+            stmt_editor: None,
+            show_func_manager: false,
+            func_editor: None,
+            show_program_info: false,
+            show_about: false,
+            show_help: false,
+            show_mcp_info: false,
+            show_update_modal: false,
+            show_grader: false,
+            grader_suite: TestSuite::empty(),
+            grader_report: None,
+            grader_new_name: String::new(),
+            grader_new_inputs: String::new(),
+            grader_new_expected: String::new(),
+            auto_check_updates: saved.auto_check_updates,
+            update_rx: None,
+            available_update: None,
+            update_status: lang.fmt_current_version(CURRENT_VERSION),
+            update_busy: false,
+            file_path: None,
+            dirty: false,
+            status: if exam_mode {
+                t.status_exam_active.into()
+            } else {
+                t.status_ready.into()
+            },
+        };
+        app.apply_egui_visuals(&cc.egui_ctx);
+        if let Some(path) = initial_file {
+            if let Err(e) = app.open_path(&path) {
+                app.status = app.lang.fmt_cannot_open_file(&e);
+            }
+        } else if !exam_mode {
+            if let Some(restored) = AppSettings::load_autosave() {
+                let has_stmts = restored.functions.len() > 1 || restored.count_statements(0) > 0;
+                if has_stmts {
+                    app.program = restored;
+                    if let Some(last) = saved.last_file.map(PathBuf::from) {
+                        if last.exists() {
+                            app.file_path = Some(last);
+                        }
+                    }
+                    app.status = app.lang.tr().status_session_restored.into();
+                }
+            } else if let Some(last) = saved.last_file.map(PathBuf::from) {
+                if last.exists() {
+                    let _ = app.open_path(&last);
+                }
+            }
+        }
+        // Controllo silenzioso aggiornamenti in background all'avvio (disattivato in Modalità Verifica)
+        if !exam_mode && app.auto_check_updates {
+            app.start_update_check(false);
+        }
+        app
+    }
+
+    pub(crate) fn set_lang(&mut self, ctx: &egui::Context, new_lang: Lang) {
+        if self.lang == new_lang {
+            return;
+        }
+        self.lang = new_lang;
+        self.status = new_lang.tr().status_lang_switched.into();
+        if !self.update_busy {
+            if let Some(info) = &self.available_update {
+                self.update_status =
+                    new_lang.fmt_update_available_modal(&info.version, CURRENT_VERSION);
+            } else {
+                self.update_status = new_lang.fmt_current_version(CURRENT_VERSION);
+            }
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title(
+            new_lang,
+            self.exam_mode,
+        )));
+    }
+
+    pub(crate) fn save_settings(&self) {
+        let speed_idx = match self.speed {
+            ExecutionSpeed::Instant => 0,
+            ExecutionSpeed::Fast => 1,
+            ExecutionSpeed::Normal => 2,
+            ExecutionSpeed::Slow => 3,
+        };
+        let right_tab_idx = match self.right_layout {
+            RightPanelTab::Variables => 0,
+            RightPanelTab::Code => 1,
+            RightPanelTab::Turtle => 2,
+            RightPanelTab::Trace => 3,
+        };
+        let settings = AppSettings {
+            theme_name: self.palette.name.clone(),
+            custom_colors: self
+                .palette_customized
+                .then(|| CustomPaletteColors::from_palette(&self.palette)),
+            zoom: self.zoom,
+            speed_idx,
+            chat_mode: self.chat_mode,
+            show_right_panel: self.show_right_panel,
+            show_console: self.show_console,
+            right_tab_idx,
+            code_lang: self.code_lang,
+            code_line_numbers: self.code_line_numbers,
+            code_colored: self.code_colored,
+            code_spaced: self.code_spaced,
+            auto_check_updates: self.auto_check_updates,
+            last_file: self.file_path.as_ref().map(|p| p.display().to_string()),
+        };
+        settings.save();
+    }
+
+    pub(crate) fn set_exam_mode(&mut self, ctx: &egui::Context, enabled: bool) {
+        let t = self.lang.tr();
+        if self.exam_locked && !enabled {
+            self.status = t.status_exam_locked.into();
+            return;
+        }
+        self.exam_mode = enabled;
+        if enabled {
+            self.show_code = false;
+            self.show_mcp_info = false;
+            if self.right_layout == RightPanelTab::Code {
+                self.right_layout = RightPanelTab::Variables;
+            }
+            self.status = t.status_exam_enabled.into();
+        } else {
+            self.status = t.status_exam_disabled.into();
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title(
+            self.lang,
+            self.exam_mode,
+        )));
+    }
+
+    pub(crate) fn load_example(&mut self, program: Program, label: &str, open_turtle: bool) {
+        self.program = program;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.current_func = 0;
+        self.selected_stmt = None;
+        self.stop_execution();
+        if open_turtle {
+            self.show_right_panel = true;
+            self.show_turtle = true;
+            self.right_layout = RightPanelTab::Turtle;
+        }
+        self.file_path = None;
+        self.dirty = false;
+        self.status = self.lang.fmt_example_loaded(label);
+    }
+
+    pub(crate) fn start_update_check(&mut self, open_modal: bool) {
+        if open_modal {
+            self.show_update_modal = true;
+        }
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_status = self.lang.tr().update_checking.into();
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(UpdateMsg::Checked(updater::check_for_update()));
+        });
+    }
+
+    pub(crate) fn start_update_install(&mut self) {
+        let Some(info) = self.available_update.clone() else {
+            return;
+        };
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_status = self.lang.fmt_update_downloading(&info.version);
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(UpdateMsg::Installed(updater::download_and_install(&info)));
+        });
+    }
+
+    fn poll_updater(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.update_rx else {
+            return;
+        };
+        let lang = self.lang;
+        match rx.try_recv() {
+            Ok(UpdateMsg::Checked(res)) => {
+                self.update_busy = false;
+                self.update_rx = None;
+                match res {
+                    Ok(Some(info)) => {
+                        self.update_status =
+                            lang.fmt_update_available_modal(&info.version, CURRENT_VERSION);
+                        self.status = lang.fmt_update_available_status(&info.version);
+                        self.available_update = Some(info);
+                    }
+                    Ok(None) => {
+                        self.available_update = None;
+                        self.update_status = lang.fmt_update_up_to_date(CURRENT_VERSION);
+                    }
+                    Err(e) => {
+                        self.update_status = lang.fmt_update_check_failed(&e);
+                    }
+                }
+            }
+            Ok(UpdateMsg::Installed(res)) => {
+                self.update_busy = false;
+                self.update_rx = None;
+                match res {
+                    Ok(()) => {
+                        self.update_status = lang.tr().update_installed_restarting.into();
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Err(e) => {
+                        self.update_status = lang.fmt_update_install_error(&e);
+                    }
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.update_busy = false;
+                self.update_rx = None;
+            }
+        }
+    }
+
+    pub(crate) fn apply_egui_visuals(&self, ctx: &egui::Context) {
+        let mut style = (*ctx.style()).clone();
+        style.visuals = if self.palette.is_dark() {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        style.visuals.panel_fill = self.palette.window;
+        style.visuals.window_fill = self.palette.window;
+        style.visuals.override_text_color = Some(self.palette.window_text);
+        style.visuals.selection.bg_fill = self.palette.selected;
+        style.spacing.item_spacing = Vec2::new(6.0, 5.0);
+        ctx.set_style(style);
+    }
+
+    pub(crate) fn set_palette(&mut self, ctx: &egui::Context, p: Palette) {
+        self.status = self.lang.fmt_palette_selected(&p.name);
+        self.palette = p;
+        self.palette_customized = false;
+        self.apply_egui_visuals(ctx);
+        self.save_settings();
+    }
+
+    pub(crate) fn push_undo(&mut self) {
+        self.undo_stack.push(self.program.clone());
+        if self.undo_stack.len() > 60 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+        self.dirty = true;
+    }
+
+    pub(crate) fn undo(&mut self) {
+        if let Some(prev) = self.undo_stack.pop() {
+            self.redo_stack.push(self.program.clone());
+            self.program = prev;
+            self.current_func = self
+                .current_func
+                .min(self.program.functions.len().saturating_sub(1));
+            self.selected_stmt = None;
+            self.stop_execution();
+            self.status = self.lang.tr().status_undone.into();
+        }
+    }
+
+    pub(crate) fn redo(&mut self) {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(self.program.clone());
+            self.program = next;
+            self.current_func = self
+                .current_func
+                .min(self.program.functions.len().saturating_sub(1));
+            self.selected_stmt = None;
+            self.stop_execution();
+            self.status = self.lang.tr().status_redone.into();
+        }
+    }
+
+    pub(crate) fn new_diagram(&mut self) {
+        self.program = Program::new();
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.current_func = 0;
+        self.selected_stmt = None;
+        self.file_path = None;
+        self.dirty = false;
+        self.stop_execution();
+        AppSettings::clear_autosave();
+        self.save_settings();
+        self.status = self.lang.tr().status_new_diagram.into();
+    }
+
+    pub(crate) fn open_file(&mut self) {
+        let t = self.lang.tr();
+        let dialog = if self.exam_mode {
+            rfd::FileDialog::new()
+                .add_filter(t.filter_diagrams_exam, &["fprg", "flow"])
+                .add_filter(t.filter_all_files, &["*"])
+        } else {
+            rfd::FileDialog::new()
+                .add_filter(t.filter_diagrams_all, &["fprg", "cpp", "flow"])
+                .add_filter(t.filter_fprg, &["fprg"])
+                .add_filter(t.filter_cpp, &["cpp"])
+                .add_filter(t.filter_all_files, &["*"])
+        };
+        if let Some(path) = dialog.pick_file() {
+            if let Err(e) = self.open_path(&path) {
+                self.status = self.lang.fmt_open_error(&e);
+            }
+        }
+    }
+
+    pub(crate) fn import_cpp_file(&mut self) {
+        let t = self.lang.tr();
+        if self.exam_mode {
+            self.status = t.status_cpp_exam_disabled.into();
+            return;
+        }
+        let dialog = rfd::FileDialog::new()
+            .add_filter(t.filter_cpp_source, &["cpp", "cc", "cxx"])
+            .add_filter(t.filter_all_files, &["*"]);
+        if let Some(path) = dialog.pick_file() {
+            if let Err(e) = self.open_path(&path) {
+                self.status = self.lang.fmt_cpp_import_error(&e);
+            }
+        }
+    }
+
+    fn open_path(&mut self, path: &Path) -> Result<(), String> {
+        let text = read_text_lossy(path)?;
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_cpp = ext == "cpp" || ext == "cc" || ext == "cxx";
+        if is_cpp && self.exam_mode {
+            return Err(self.lang.tr().status_cpp_exam_disabled.into());
+        }
+        let prog = if is_cpp {
+            import_cpp(&text)?
+        } else if text.trim_start().starts_with("<?xml")
+            || text.contains("<flowgorithm")
+            || text.trim_start().starts_with("%PDF-")
+        {
+            Program::from_fprg_xml(&text)?
+        } else {
+            Program::from_legacy_flow(&text)?
+        };
+        self.program = prog;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.current_func = 0;
+        self.selected_stmt = None;
+        self.stop_execution();
+        let fname = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if is_cpp {
+            self.file_path = None;
+            self.dirty = true;
+            self.status = self.lang.fmt_imported_cpp(&fname);
+        } else {
+            self.file_path = Some(path.to_path_buf());
+            self.dirty = false;
+            self.status = self.lang.fmt_opened(&fname);
+        }
+        if !self.exam_mode {
+            AppSettings::save_autosave(&self.program);
+        }
+        self.save_settings();
+        Ok(())
+    }
+
+    pub(crate) fn save_file(&mut self, save_as: bool) {
+        let t = self.lang.tr();
+        let target = if !save_as {
+            self.file_path.clone()
+        } else {
+            None
+        };
+        let path = target.or_else(|| {
+            let default_name = self
+                .file_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| t.default_diagram_name.into());
+            rfd::FileDialog::new()
+                .add_filter(t.filter_fprg, &["fprg"])
+                .set_file_name(&default_name)
+                .save_file()
+        });
+        if let Some(mut p) = path {
+            if p.extension().is_none() {
+                p.set_extension("fprg");
+            }
+            let xml = self.program.to_fprg_xml();
+            match fs::write(&p, xml) {
+                Ok(()) => {
+                    self.file_path = Some(p.clone());
+                    self.dirty = false;
+                    if !self.exam_mode {
+                        AppSettings::save_autosave(&self.program);
+                    }
+                    self.save_settings();
+                    let fname = p.file_name().unwrap_or_default().to_string_lossy();
+                    self.status = self.lang.fmt_saved(&fname);
+                }
+                Err(e) => self.status = self.lang.fmt_save_error(&e.to_string()),
+            }
+        }
+    }
+
+    // =========================================================================
+    // Controllo esecuzione
+    // =========================================================================
+
+    pub(crate) fn start_or_resume_run(&mut self) {
+        self.show_right_panel = true;
+        self.show_console = true;
+        if self.interp.is_none() || self.interp.as_ref().is_some_and(|i| i.finished) {
+            self.interp = Some(Interpreter::start(&self.program));
+            self.console_input.clear();
+            self.console_input_error = None;
+        }
+        self.paused = false;
+        self.running_auto = true;
+        self.status = self.lang.tr().status_running.into();
+        self.advance_single_step();
+    }
+
+    pub(crate) fn step_once(&mut self) {
+        self.show_right_panel = true;
+        self.show_console = true;
+        self.running_auto = false;
+        self.paused = false;
+        if self.interp.is_none() || self.interp.as_ref().is_some_and(|i| i.finished) {
+            self.interp = Some(Interpreter::start(&self.program));
+            self.console_input.clear();
+            self.console_input_error = None;
+        }
+        self.advance_single_step();
+    }
+
+    pub(crate) fn pause_execution(&mut self) {
+        if self.interp.is_some() {
+            self.running_auto = false;
+            self.paused = true;
+            self.status = self.lang.tr().status_paused.into();
+        }
+    }
+
+    pub(crate) fn stop_execution(&mut self) {
+        self.interp = None;
+        self.running_auto = false;
+        self.paused = false;
+        self.console_input.clear();
+        self.console_input_error = None;
+        self.status = self.lang.tr().status_stopped.into();
+    }
+
+    fn advance_single_step(&mut self) {
+        let Some(interp) = self.interp.as_mut() else {
+            return;
+        };
+        let res = interp.step(&self.program);
+        self.current_func = interp
+            .current_func_idx
+            .min(self.program.functions.len().saturating_sub(1));
+        if interp.turtle.used && !self.show_turtle {
+            self.show_turtle = true;
+            self.right_layout = RightPanelTab::Turtle;
+        }
+        match res {
+            StepResult::Continue => {
+                self.status = self.lang.fmt_step_running(interp.steps);
+            }
+            StepResult::WaitingInput => {
+                self.console_focus_needed = true;
+                if let Some(req) = &interp.pending_input {
+                    self.status = self.lang.fmt_waiting_input(&req.var_name, req.var_type);
+                }
+            }
+            StepResult::BreakpointHit(_) => {
+                self.running_auto = false;
+                self.paused = true;
+                self.status = self.lang.tr().status_breakpoint_hit.into();
+            }
+            StepResult::Finished => {
+                self.running_auto = false;
+                self.paused = false;
+                self.status = self.lang.fmt_finished_steps(interp.steps);
+            }
+            StepResult::Error(msg) => {
+                self.running_auto = false;
+                self.paused = false;
+                self.status = self.lang.fmt_runtime_error(&msg);
+            }
+        }
+    }
+
+    pub(crate) fn submit_console_input(&mut self) {
+        let raw = self.console_input.clone();
+        let res = self
+            .interp
+            .as_mut()
+            .map(|i| i.submit_input(&raw))
+            .unwrap_or(Ok(()));
+        match res {
+            Ok(()) => {
+                self.console_input.clear();
+                self.console_input_error = None;
+                if self.running_auto {
+                    self.advance_single_step();
+                } else {
+                    self.status = self.lang.tr().status_input_recorded.into();
+                }
+            }
+            Err(e) => {
+                self.console_input_error = Some(e);
+            }
+        }
+    }
+
+    // =========================================================================
+    // Modifica istruzioni
+    // =========================================================================
+
+    pub(crate) fn insert_new_stmt(
+        &mut self,
+        loc: &InsertLocation,
+        kind: StmtKind,
+        open_editor: bool,
+    ) {
+        self.push_undo();
+        let id = self.program.alloc_id();
+        let stmt = Statement::new(id, kind);
+        self.program.insert_at(self.current_func, loc, stmt);
+        self.selected_stmt = Some(id);
+        self.stop_execution();
+        if !self.exam_mode {
+            AppSettings::save_autosave(&self.program);
+        }
+        self.status = self.lang.tr().status_stmt_inserted.into();
+        if open_editor {
+            self.open_stmt_editor(id);
+        }
+    }
+
+    pub(crate) fn open_stmt_editor(&mut self, id: usize) {
+        if let Some(stmt) = self.program.find_stmt(self.current_func, id).cloned() {
+            if matches!(stmt.kind, StmtKind::TurtleHome) {
+                return;
+            }
+            let names_text = match &stmt.kind {
+                StmtKind::Declare { names, .. } => names.join(", "),
+                _ => String::new(),
+            };
+            self.stmt_editor = Some(StmtEditor {
+                stmt_id: id,
+                kind: stmt.kind,
+                names_text,
+                error: None,
+            });
+        }
+    }
+
+    pub(crate) fn cut_selected(&mut self) {
+        if let Some(id) = self.selected_stmt {
+            self.push_undo();
+            if let Some(removed) = self.program.remove_stmt(self.current_func, id) {
+                self.clipboard = Some(removed);
+                self.selected_stmt = None;
+                self.stop_execution();
+                self.status = self.lang.tr().status_stmt_cut.into();
+            }
+        }
+    }
+
+    pub(crate) fn copy_selected(&mut self) {
+        if let Some(id) = self.selected_stmt {
+            if let Some(stmt) = self.program.find_stmt(self.current_func, id).cloned() {
+                self.clipboard = Some(stmt);
+                self.status = self.lang.tr().status_stmt_copied.into();
+            }
+        }
+    }
+
+    pub(crate) fn delete_selected(&mut self) {
+        if let Some(id) = self.selected_stmt {
+            self.push_undo();
+            if self.program.remove_stmt(self.current_func, id).is_some() {
+                self.selected_stmt = None;
+                self.stop_execution();
+                self.status = self.lang.tr().status_stmt_deleted.into();
+            }
+        }
+    }
+
+    pub(crate) fn paste_at(&mut self, loc: &InsertLocation) {
+        if let Some(mut stmt) = self.clipboard.clone() {
+            self.push_undo();
+            self.program.reassign_ids(&mut stmt);
+            let id = stmt.id;
+            self.program.insert_at(self.current_func, loc, stmt);
+            self.selected_stmt = Some(id);
+            self.stop_execution();
+            self.status = self.lang.tr().status_stmt_pasted.into();
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let (
+            ctrl_n,
+            ctrl_o,
+            ctrl_s,
+            ctrl_z,
+            ctrl_y,
+            ctrl_x,
+            ctrl_c,
+            del,
+            f5,
+            f10,
+            f4,
+            zoom_in,
+            zoom_out,
+            zoom_rst,
+        ) = ctx.input(|i| {
+            let c = i.modifiers.ctrl || i.modifiers.command;
+            (
+                c && i.key_pressed(egui::Key::N),
+                c && i.key_pressed(egui::Key::O),
+                c && i.key_pressed(egui::Key::S),
+                c && i.key_pressed(egui::Key::Z),
+                c && i.key_pressed(egui::Key::Y),
+                c && i.key_pressed(egui::Key::X),
+                c && i.key_pressed(egui::Key::C),
+                i.key_pressed(egui::Key::Delete),
+                i.key_pressed(egui::Key::F5),
+                i.key_pressed(egui::Key::F10),
+                i.key_pressed(egui::Key::F4),
+                c && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)),
+                c && i.key_pressed(egui::Key::Minus),
+                c && i.key_pressed(egui::Key::Num0),
+            )
+        });
+
+        if ctrl_n {
+            self.new_diagram();
+        }
+        if ctrl_o {
+            self.open_file();
+        }
+        if ctrl_s {
+            self.save_file(false);
+        }
+        if ctrl_z {
+            self.undo();
+        }
+        if ctrl_y {
+            self.redo();
+        }
+        if ctrl_x {
+            self.cut_selected();
+        }
+        if ctrl_c {
+            self.copy_selected();
+        }
+        if del {
+            self.delete_selected();
+        }
+        if f5 {
+            self.start_or_resume_run();
+        }
+        if f10 {
+            self.step_once();
+        }
+        if f4 {
+            self.show_program_info = true;
+        }
+        if !self.exam_mode
+            && ctx.input(|i| {
+                (i.modifiers.ctrl || i.modifiers.command)
+                    && i.modifiers.shift
+                    && i.key_pressed(egui::Key::M)
+            })
+        {
+            self.show_mcp_info = !self.show_mcp_info;
+        }
+        if zoom_in {
+            self.zoom = (self.zoom + 0.15).min(2.0);
+        }
+        if zoom_out {
+            self.zoom = (self.zoom - 0.15).max(0.5);
+        }
+        if zoom_rst {
+            self.zoom = 1.0;
+        }
+    }
+}
+
+impl Drop for FlowApp {
+    fn drop(&mut self) {
+        self.save_settings();
+        if !self.exam_mode
+            && (self.program.functions.len() > 1 || self.program.count_statements(0) > 0)
+        {
+            AppSettings::save_autosave(&self.program);
+        }
+    }
+}
+
+impl eframe::App for FlowApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_updater(ctx);
+        self.handle_shortcuts(ctx);
+
+        // Apertura tramite drag & drop di file .fprg / .cpp / .flow sulla finestra
+        let dropped: Option<PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
+        if let Some(path) = dropped {
+            if let Err(e) = self.open_path(&path) {
+                self.status = self.lang.fmt_dropped_open_error(&e);
+            }
+        }
+
+        // Avanzamento automatico in base alla velocità selezionata
+        if self.running_auto && !self.paused {
+            let can_step = self
+                .interp
+                .as_ref()
+                .is_some_and(|i| !i.finished && i.pending_input.is_none());
+            if can_step {
+                let batch = if self.speed == ExecutionSpeed::Instant {
+                    25
+                } else {
+                    1
+                };
+                for _ in 0..batch {
+                    if !self.running_auto
+                        || self.paused
+                        || self
+                            .interp
+                            .as_ref()
+                            .is_none_or(|i| i.finished || i.pending_input.is_some())
+                    {
+                        break;
+                    }
+                    self.advance_single_step();
+                }
+                if self.running_auto
+                    && !self.paused
+                    && self
+                        .interp
+                        .as_ref()
+                        .is_some_and(|i| !i.finished && i.pending_input.is_none())
+                {
+                    ctx.request_repaint_after(Duration::from_millis(self.speed.delay_ms()));
+                }
+            }
+        }
+
+        self.render_top_chrome(ctx);
+        self.render_status_bar(ctx);
+        self.render_right_panel(ctx);
+
+        // Pannello centrale: diagramma di flusso strutturato
+        let mut actions = Vec::new();
+        let exec_id = self
+            .interp
+            .as_ref()
+            .filter(|i| !i.finished && i.current_func_idx == self.current_func)
+            .and_then(|i| i.current_stmt_id);
+        let err_id = self
+            .interp
+            .as_ref()
+            .filter(|i| i.error.is_some() && i.current_func_idx == self.current_func)
+            .and_then(|i| i.current_stmt_id);
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(self.palette.page))
+            .show(ctx, |ui| {
+                egui::ScrollArea::both()
+                    .id_salt("fg_canvas_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let func = &self.program.functions[self.current_func];
+                        actions = render_flowchart(
+                            ui,
+                            func,
+                            &self.palette,
+                            self.zoom,
+                            self.selected_stmt,
+                            exec_id,
+                            err_id,
+                        );
+                    });
+            });
+
+        for action in actions {
+            match action {
+                CanvasAction::SelectStmt(id) => {
+                    self.selected_stmt = id;
+                    self.insert_popup = None;
+                    self.context_menu = None;
+                }
+                CanvasAction::EditStmt(id) => {
+                    self.selected_stmt = Some(id);
+                    self.insert_popup = None;
+                    self.context_menu = None;
+                    self.open_stmt_editor(id);
+                }
+                CanvasAction::InsertAt(loc, pos) => {
+                    self.context_menu = None;
+                    self.insert_popup = Some(InsertPopup { loc, pos });
+                }
+                CanvasAction::ContextStmt(id, pos) => {
+                    self.selected_stmt = Some(id);
+                    self.insert_popup = None;
+                    self.context_menu = Some(ContextMenu {
+                        stmt_id: Some(id),
+                        pos,
+                    });
+                }
+                CanvasAction::ContextCanvas(pos) => {
+                    self.insert_popup = None;
+                    self.context_menu = Some(ContextMenu { stmt_id: None, pos });
+                }
+            }
+        }
+
+        self.render_insert_popup(ctx);
+        self.render_context_menu(ctx);
+        self.render_stmt_editor(ctx);
+        self.render_function_modals(ctx);
+        self.render_theme_picker(ctx);
+        self.render_theme_editor(ctx);
+        self.render_info_modals(ctx);
+        self.render_grader_modal(ctx);
+    }
+}
