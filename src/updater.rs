@@ -5,8 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES_API_URL: &str =
-    "https://api.github.com/repos/nicsolas/FlowgoCraft/releases/latest";
+const RELEASES_API_URL: &str = "https://api.github.com/repos/nicsolas/FlowgoCraft/releases/latest";
 
 #[derive(Clone, Debug)]
 pub struct ReleaseInfo {
@@ -229,8 +228,12 @@ pub fn download_and_install(info: &ReleaseInfo) -> Result<(), String> {
     } else {
         "flowgocraft.new"
     });
-    fs::copy(&extracted_bin, &new_stage)
-        .map_err(|e| format!("Impossibile scrivere il nuovo eseguibile in {}: {e}", exe_dir.display()))?;
+    fs::copy(&extracted_bin, &new_stage).map_err(|e| {
+        format!(
+            "Impossibile scrivere il nuovo eseguibile in {}: {e}",
+            exe_dir.display()
+        )
+    })?;
 
     #[cfg(unix)]
     {

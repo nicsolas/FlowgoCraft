@@ -202,7 +202,21 @@ fn lex_cpp(src: &str) -> Vec<CppTok> {
         if let Some(ref s2) = two {
             if matches!(
                 s2.as_str(),
-                "<<" | ">>" | "==" | "!=" | "<=" | ">=" | "&&" | "||" | "++" | "--" | "+=" | "-=" | "*=" | "/=" | "%=" | "::"
+                "<<" | ">>"
+                    | "=="
+                    | "!="
+                    | "<="
+                    | ">="
+                    | "&&"
+                    | "||"
+                    | "++"
+                    | "--"
+                    | "+="
+                    | "-="
+                    | "*="
+                    | "/="
+                    | "%="
+                    | "::"
             ) {
                 out.push(CppTok::Sym(s2.clone()));
                 i += 2;
@@ -458,7 +472,11 @@ impl CppParser {
         // Parole chiave di controllo
         match self.peek_ident() {
             Some("if") => return self.parse_if(is_main, ret_var),
-            Some("while") => return self.parse_while(is_main, ret_var).map(|s| (s, false, false)),
+            Some("while") => {
+                return self
+                    .parse_while(is_main, ret_var)
+                    .map(|s| (s, false, false))
+            }
             Some("do") => return self.parse_do(is_main, ret_var).map(|s| (s, false, false)),
             Some("for") => return self.parse_for(is_main, ret_var).map(|s| (s, false, false)),
             Some("return") => {
@@ -812,7 +830,7 @@ impl CppParser {
                     var_type: VarType::Integer,
                     is_array: false,
                     array_size: String::new(),
-                        array_cols: String::new(),
+                    array_cols: String::new(),
                 },
             ));
         }
@@ -935,7 +953,7 @@ impl CppParser {
                             var_type: VarType::Integer,
                             is_array: false,
                             array_size: String::new(),
-                        array_cols: String::new(),
+                            array_cols: String::new(),
                         },
                     ));
                 }
@@ -1083,7 +1101,8 @@ impl CppParser {
                 CppTok::Sym(s) if s == "(" || s == "[" => depth += 1,
                 CppTok::Sym(s) if s == ")" || s == "]" => depth -= 1,
                 CppTok::Sym(s)
-                    if depth == 0 && matches!(s.as_str(), "=" | "+=" | "-=" | "*=" | "/=" | "%=") =>
+                    if depth == 0
+                        && matches!(s.as_str(), "=" | "+=" | "-=" | "*=" | "/=" | "%=") =>
                 {
                     let lhs = tokens_to_expr(&toks[..i]);
                     let rhs = tokens_to_expr(&toks[i + 1..]);

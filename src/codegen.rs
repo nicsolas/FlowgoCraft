@@ -97,7 +97,12 @@ pub fn generate_code(program: &Program, lang: CodeLang) -> Vec<CodeLine> {
     lines
 }
 
-fn push(lines: &mut Vec<CodeLine>, text: impl Into<String>, stmt_id: Option<usize>, tone: CodeTone) {
+fn push(
+    lines: &mut Vec<CodeLine>,
+    text: impl Into<String>,
+    stmt_id: Option<usize>,
+    tone: CodeTone,
+) {
     lines.push(CodeLine {
         text: text.into(),
         stmt_id,
@@ -377,10 +382,7 @@ fn emit_stmts(stmts: &[Statement], lang: CodeLang, indent: usize, lines: &mut Ve
                                 var_type.label_it()
                             )
                         } else if *is_array {
-                            format!(
-                                "{pad}Dichiara Array {} {joined}[{r}]",
-                                var_type.label_it()
-                            )
+                            format!("{pad}Dichiara Array {} {joined}[{r}]", var_type.label_it())
                         } else {
                             format!("{pad}Dichiara {} {joined}", var_type.label_it())
                         }
@@ -465,7 +467,12 @@ fn emit_stmts(stmts: &[Statement], lang: CodeLang, indent: usize, lines: &mut Ve
                         }
                     }
                     CodeLang::Pseudocode => {
-                        push(lines, format!("{pad}Se {cond} Allora"), id, CodeTone::Decision);
+                        push(
+                            lines,
+                            format!("{pad}Se {cond} Allora"),
+                            id,
+                            CodeTone::Decision,
+                        );
                         emit_stmts(true_branch, lang, indent + 1, lines);
                         if !false_branch.is_empty() {
                             push(lines, format!("{pad}Altrimenti"), id, CodeTone::Decision);
@@ -474,7 +481,12 @@ fn emit_stmts(stmts: &[Statement], lang: CodeLang, indent: usize, lines: &mut Ve
                         push(lines, format!("{pad}Fine Se"), id, CodeTone::Decision);
                     }
                     _ => {
-                        push(lines, format!("{pad}if ({cond}) {{"), id, CodeTone::Decision);
+                        push(
+                            lines,
+                            format!("{pad}if ({cond}) {{"),
+                            id,
+                            CodeTone::Decision,
+                        );
                         emit_stmts(true_branch, lang, indent + 1, lines);
                         if !false_branch.is_empty() {
                             push(lines, format!("{pad}}} else {{"), id, CodeTone::Decision);
@@ -513,7 +525,12 @@ fn emit_stmts(stmts: &[Statement], lang: CodeLang, indent: usize, lines: &mut Ve
                     CodeLang::Python => {
                         push(lines, format!("{pad}while True:"), id, CodeTone::Loop);
                         emit_stmts(body, lang, indent + 1, lines);
-                        push(lines, format!("{pad}    if not ({cond}): break"), id, CodeTone::Loop);
+                        push(
+                            lines,
+                            format!("{pad}    if not ({cond}): break"),
+                            id,
+                            CodeTone::Loop,
+                        );
                     }
                     CodeLang::Pseudocode => {
                         push(lines, format!("{pad}Ripeti"), id, CodeTone::Loop);
@@ -523,7 +540,12 @@ fn emit_stmts(stmts: &[Statement], lang: CodeLang, indent: usize, lines: &mut Ve
                     _ => {
                         push(lines, format!("{pad}do {{"), id, CodeTone::Loop);
                         emit_stmts(body, lang, indent + 1, lines);
-                        push(lines, format!("{pad}}} while ({cond});"), id, CodeTone::Loop);
+                        push(
+                            lines,
+                            format!("{pad}}} while ({cond});"),
+                            id,
+                            CodeTone::Loop,
+                        );
                     }
                 }
             }
@@ -538,7 +560,11 @@ fn emit_stmts(stmts: &[Statement], lang: CodeLang, indent: usize, lines: &mut Ve
                 let v = variable.trim();
                 let s = translate_expr(start, lang);
                 let e = translate_expr(end, lang);
-                let st = if step.trim().is_empty() { "1" } else { step.trim() };
+                let st = if step.trim().is_empty() {
+                    "1"
+                } else {
+                    step.trim()
+                };
                 match lang {
                     CodeLang::Python => {
                         let header = match direction {
@@ -596,7 +622,12 @@ fn emit_stmts(stmts: &[Statement], lang: CodeLang, indent: usize, lines: &mut Ve
                     CodeLang::Python => "#",
                     _ => "//",
                 };
-                push(lines, format!("{pad}{prefix} {}", text.trim()), id, CodeTone::Comment);
+                push(
+                    lines,
+                    format!("{pad}{prefix} {}", text.trim()),
+                    id,
+                    CodeTone::Comment,
+                );
             }
             StmtKind::Breakpoint { condition } => {
                 let prefix = match lang {
@@ -608,7 +639,12 @@ fn emit_stmts(stmts: &[Statement], lang: CodeLang, indent: usize, lines: &mut Ve
                 } else {
                     format!("Breakpoint se {}", condition.trim())
                 };
-                push(lines, format!("{pad}{prefix} {cond}"), id, CodeTone::Comment);
+                push(
+                    lines,
+                    format!("{pad}{prefix} {cond}"),
+                    id,
+                    CodeTone::Comment,
+                );
             }
             StmtKind::TurtleForward { distance, pen_down } => {
                 let d = translate_expr(distance, lang);

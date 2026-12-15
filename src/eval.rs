@@ -492,7 +492,13 @@ impl Interpreter {
         let mut header = vec!["Passo".to_string(), "Istruzione".to_string()];
         header.extend(var_cols.iter().cloned());
         header.push("Output".to_string());
-        out.push_str(&header.iter().map(|h| csv_cell(h)).collect::<Vec<_>>().join(","));
+        out.push_str(
+            &header
+                .iter()
+                .map(|h| csv_cell(h))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
         out.push('\n');
 
         for row in &self.trace_log {
@@ -507,7 +513,13 @@ impl Interpreter {
                 cells.push(val.to_string());
             }
             cells.push(row.output.clone());
-            out.push_str(&cells.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(","));
+            out.push_str(
+                &cells
+                    .iter()
+                    .map(|c| csv_cell(c))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
             out.push('\n');
         }
         out
@@ -606,7 +618,8 @@ impl Interpreter {
         }
         self.steps += 1;
         if self.steps > 100_000 {
-            let msg = "Esecuzione interrotta dopo 100.000 passaggi: possibile ciclo infinito.".to_string();
+            let msg = "Esecuzione interrotta dopo 100.000 passaggi: possibile ciclo infinito."
+                .to_string();
             self.fail(msg.clone());
             return StepResult::Error(msg);
         }
@@ -647,7 +660,10 @@ impl Interpreter {
                     body,
                 } => {
                     self.current_stmt_id = Some(stmt_id);
-                    match self.eval_expr(&condition, program).and_then(|v| v.as_bool()) {
+                    match self
+                        .eval_expr(&condition, program)
+                        .and_then(|v| v.as_bool())
+                    {
                         Ok(true) => {
                             self.exec_stack.push(ExecFrame::While {
                                 stmt_id,
@@ -689,7 +705,10 @@ impl Interpreter {
                         continue;
                     }
                     self.current_stmt_id = Some(stmt_id);
-                    match self.eval_expr(&condition, program).and_then(|v| v.as_bool()) {
+                    match self
+                        .eval_expr(&condition, program)
+                        .and_then(|v| v.as_bool())
+                    {
                         Ok(true) => {
                             self.exec_stack.push(ExecFrame::Do {
                                 stmt_id,
@@ -726,14 +745,18 @@ impl Interpreter {
                 } => {
                     self.current_stmt_id = Some(stmt_id);
                     let cur_val = if !initialized {
-                        let s = match self.eval_expr(&start_expr, program).and_then(|v| v.as_i64()) {
+                        let s = match self
+                            .eval_expr(&start_expr, program)
+                            .and_then(|v| v.as_i64())
+                        {
                             Ok(v) => v,
                             Err(e) => {
                                 self.fail(e.clone());
                                 return StepResult::Error(e);
                             }
                         };
-                        end_val = match self.eval_expr(&end_expr, program).and_then(|v| v.as_i64()) {
+                        end_val = match self.eval_expr(&end_expr, program).and_then(|v| v.as_i64())
+                        {
                             Ok(v) => v,
                             Err(e) => {
                                 self.fail(e.clone());
@@ -746,7 +769,8 @@ impl Interpreter {
                             match self.eval_expr(&step_expr, program).and_then(|v| v.as_i64()) {
                                 Ok(v) if v > 0 => v,
                                 Ok(_) => {
-                                    let e = "Il passo del ciclo Per deve essere positivo.".to_string();
+                                    let e =
+                                        "Il passo del ciclo Per deve essere positivo.".to_string();
                                     self.fail(e.clone());
                                     return StepResult::Error(e);
                                 }
@@ -879,7 +903,8 @@ impl Interpreter {
                 array_cols,
             } => {
                 if names.is_empty() {
-                    let e = "Dichiarazione incompleta: inserisci almeno un nome di variabile.".to_string();
+                    let e = "Dichiarazione incompleta: inserisci almeno un nome di variabile."
+                        .to_string();
                     self.fail(e.clone());
                     return StepResult::Error(e);
                 }
@@ -887,7 +912,8 @@ impl Interpreter {
                     let rows = match self.eval_expr(array_size, program).and_then(|v| v.as_i64()) {
                         Ok(n) if n > 0 && n <= 100_000 => n as usize,
                         Ok(_) => {
-                            let e = "La dimensione dell'array deve essere tra 1 e 100.000.".to_string();
+                            let e =
+                                "La dimensione dell'array deve essere tra 1 e 100.000.".to_string();
                             self.fail(e.clone());
                             return StepResult::Error(e);
                         }
@@ -897,7 +923,10 @@ impl Interpreter {
                         }
                     };
                     if !array_cols.trim().is_empty() {
-                        let cols = match self.eval_expr(array_cols, program).and_then(|v| v.as_i64()) {
+                        let cols = match self
+                            .eval_expr(array_cols, program)
+                            .and_then(|v| v.as_i64())
+                        {
                             Ok(n) if n > 0 && n <= 100_000 => n as usize,
                             Ok(_) => {
                                 let e = "Il numero di colonne della matrice deve essere tra 1 e 100.000.".to_string();
@@ -910,7 +939,8 @@ impl Interpreter {
                             }
                         };
                         if rows.saturating_mul(cols) > 100_000 {
-                            let e = "La matrice supera il limite massimo di 100.000 celle.".to_string();
+                            let e =
+                                "La matrice supera il limite massimo di 100.000 celle.".to_string();
                             self.fail(e.clone());
                             return StepResult::Error(e);
                         }
@@ -967,12 +997,7 @@ impl Interpreter {
                         .iter()
                         .position(|f| f.name.eq_ignore_ascii_case(&fname))
                     {
-                        match self.push_user_function(
-                            program,
-                            fidx,
-                            &args,
-                            Some((var_name, idx)),
-                        ) {
+                        match self.push_user_function(program, fidx, &args, Some((var_name, idx))) {
                             Ok(()) => return StepResult::Continue,
                             Err(e) => {
                                 self.fail(e.clone());
@@ -1125,7 +1150,10 @@ impl Interpreter {
             }
             StmtKind::Call { expression } => {
                 let Some((fname, args)) = parse_direct_call(expression) else {
-                    let e = format!("Chiamata non valida: '{}'. Usa NomeFunzione(arg1, ...).", expression);
+                    let e = format!(
+                        "Chiamata non valida: '{}'. Usa NomeFunzione(arg1, ...).",
+                        expression
+                    );
                     self.fail(e.clone());
                     return StepResult::Error(e);
                 };
@@ -1396,11 +1424,7 @@ fn parse_direct_call(raw: &str) -> Option<(String, Vec<String>)> {
         return None;
     }
     let name = s[..open].trim();
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return None;
     }
     let inner = s[open + 1..s.len() - 1].trim();
@@ -1481,24 +1505,78 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
             continue;
         }
         match c {
-            '(' => { out.push(Tok::LParen); i += 1; }
-            ')' => { out.push(Tok::RParen); i += 1; }
-            '[' => { out.push(Tok::LBracket); i += 1; }
-            ']' => { out.push(Tok::RBracket); i += 1; }
-            ',' => { out.push(Tok::Comma); i += 1; }
-            '+' => { out.push(Tok::Plus); i += 1; }
-            '-' => { out.push(Tok::Minus); i += 1; }
-            '*' | '×' => { out.push(Tok::Star); i += 1; }
-            '/' | '÷' => { out.push(Tok::Slash); i += 1; }
-            '%' => { out.push(Tok::Percent); i += 1; }
-            '^' => { out.push(Tok::Caret); i += 1; }
-            '≤' => { out.push(Tok::Lte); i += 1; }
-            '≥' => { out.push(Tok::Gte); i += 1; }
-            '≠' => { out.push(Tok::Neq); i += 1; }
-            '¬' => { out.push(Tok::Not); i += 1; }
-            '∧' => { out.push(Tok::And); i += 1; }
-            '∨' => { out.push(Tok::Or); i += 1; }
-            'π' => { out.push(Tok::Ident("pi".into())); i += 1; }
+            '(' => {
+                out.push(Tok::LParen);
+                i += 1;
+            }
+            ')' => {
+                out.push(Tok::RParen);
+                i += 1;
+            }
+            '[' => {
+                out.push(Tok::LBracket);
+                i += 1;
+            }
+            ']' => {
+                out.push(Tok::RBracket);
+                i += 1;
+            }
+            ',' => {
+                out.push(Tok::Comma);
+                i += 1;
+            }
+            '+' => {
+                out.push(Tok::Plus);
+                i += 1;
+            }
+            '-' => {
+                out.push(Tok::Minus);
+                i += 1;
+            }
+            '*' | '×' => {
+                out.push(Tok::Star);
+                i += 1;
+            }
+            '/' | '÷' => {
+                out.push(Tok::Slash);
+                i += 1;
+            }
+            '%' => {
+                out.push(Tok::Percent);
+                i += 1;
+            }
+            '^' => {
+                out.push(Tok::Caret);
+                i += 1;
+            }
+            '≤' => {
+                out.push(Tok::Lte);
+                i += 1;
+            }
+            '≥' => {
+                out.push(Tok::Gte);
+                i += 1;
+            }
+            '≠' => {
+                out.push(Tok::Neq);
+                i += 1;
+            }
+            '¬' => {
+                out.push(Tok::Not);
+                i += 1;
+            }
+            '∧' => {
+                out.push(Tok::And);
+                i += 1;
+            }
+            '∨' => {
+                out.push(Tok::Or);
+                i += 1;
+            }
+            'π' => {
+                out.push(Tok::Ident("pi".into()));
+                i += 1;
+            }
             '&' => {
                 if chars.get(i + 1) == Some(&'&') {
                     out.push(Tok::And);
@@ -1576,7 +1654,8 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                 let start = i;
                 let mut has_dot = c == '.';
                 i += 1;
-                while i < chars.len() && (chars[i].is_ascii_digit() || (!has_dot && chars[i] == '.'))
+                while i < chars.len()
+                    && (chars[i].is_ascii_digit() || (!has_dot && chars[i] == '.'))
                 {
                     if chars[i] == '.' {
                         has_dot = true;
@@ -1585,10 +1664,14 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                 }
                 let text: String = chars[start..i].iter().collect();
                 if has_dot {
-                    let v = text.parse::<f64>().map_err(|_| format!("Numero non valido: {text}"))?;
+                    let v = text
+                        .parse::<f64>()
+                        .map_err(|_| format!("Numero non valido: {text}"))?;
                     out.push(Tok::Real(v));
                 } else {
-                    let v = text.parse::<i64>().map_err(|_| format!("Intero non valido: {text}"))?;
+                    let v = text
+                        .parse::<i64>()
+                        .map_err(|_| format!("Intero non valido: {text}"))?;
                     out.push(Tok::Int(v));
                 }
             }
@@ -1607,7 +1690,11 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                     _ => out.push(Tok::Ident(word)),
                 }
             }
-            other => return Err(format!("Carattere non riconosciuto nell'espressione: '{other}'.")),
+            other => {
+                return Err(format!(
+                    "Carattere non riconosciuto nell'espressione: '{other}'."
+                ))
+            }
         }
     }
     if out.is_empty() {
@@ -1676,7 +1763,11 @@ impl<'a> ExprParser<'a> {
         while matches!(self.peek(), Some(Tok::Amp)) {
             self.pos += 1;
             let right = self.parse_add()?;
-            left = Value::String(format!("{}{}", left.display_string(), right.display_string()));
+            left = Value::String(format!(
+                "{}{}",
+                left.display_string(),
+                right.display_string()
+            ));
         }
         Ok(left)
     }
@@ -1861,7 +1952,9 @@ impl<'a> ExprParser<'a> {
                         self.pos += 1;
                         let idx2 = self.parse_or()?.as_i64()?;
                         if !matches!(self.peek(), Some(Tok::RBracket)) {
-                            return Err(format!("Manca ']' nel secondo indice della matrice {name}."));
+                            return Err(format!(
+                                "Manca ']' nel secondo indice della matrice {name}."
+                            ));
                         }
                         self.pos += 1;
                         if idx2 < 0 {
@@ -1945,13 +2038,34 @@ impl<'a> ExprParser<'a> {
                 }
                 Ok(Value::Real(x.sqrt()))
             }
-            "sin" => { need(1)?; Ok(Value::Real(args[0].as_f64()?.sin())) }
-            "cos" => { need(1)?; Ok(Value::Real(args[0].as_f64()?.cos())) }
-            "tan" => { need(1)?; Ok(Value::Real(args[0].as_f64()?.tan())) }
-            "arcsin" => { need(1)?; Ok(Value::Real(args[0].as_f64()?.asin())) }
-            "arccos" => { need(1)?; Ok(Value::Real(args[0].as_f64()?.acos())) }
-            "arctan" => { need(1)?; Ok(Value::Real(args[0].as_f64()?.atan())) }
-            "int" => { need(1)?; Ok(Value::Integer(args[0].as_f64()?.trunc() as i64)) }
+            "sin" => {
+                need(1)?;
+                Ok(Value::Real(args[0].as_f64()?.sin()))
+            }
+            "cos" => {
+                need(1)?;
+                Ok(Value::Real(args[0].as_f64()?.cos()))
+            }
+            "tan" => {
+                need(1)?;
+                Ok(Value::Real(args[0].as_f64()?.tan()))
+            }
+            "arcsin" => {
+                need(1)?;
+                Ok(Value::Real(args[0].as_f64()?.asin()))
+            }
+            "arccos" => {
+                need(1)?;
+                Ok(Value::Real(args[0].as_f64()?.acos()))
+            }
+            "arctan" => {
+                need(1)?;
+                Ok(Value::Real(args[0].as_f64()?.atan()))
+            }
+            "int" => {
+                need(1)?;
+                Ok(Value::Integer(args[0].as_f64()?.trunc() as i64))
+            }
             "ln" | "log" => {
                 need(1)?;
                 let x = args[0].as_f64()?;
@@ -1971,11 +2085,19 @@ impl<'a> ExprParser<'a> {
             "sgn" => {
                 need(1)?;
                 let x = args[0].as_f64()?;
-                Ok(Value::Integer(if x > 0.0 { 1 } else if x < 0.0 { -1 } else { 0 }))
+                Ok(Value::Integer(if x > 0.0 {
+                    1
+                } else if x < 0.0 {
+                    -1
+                } else {
+                    0
+                }))
             }
             "len" => {
                 need(1)?;
-                Ok(Value::Integer(args[0].display_string().chars().count() as i64))
+                Ok(Value::Integer(
+                    args[0].display_string().chars().count() as i64
+                ))
             }
             "char" => {
                 need(2)?;
@@ -2083,8 +2205,7 @@ impl<'a> ExprParser<'a> {
                         ));
                     }
                     let next_sync_depth = self.interp.sync_call_depth + 1;
-                    if next_sync_depth > 32
-                        || self.interp.call_stack.len() + next_sync_depth > 256
+                    if next_sync_depth > 32 || self.interp.call_stack.len() + next_sync_depth > 256
                     {
                         return Err(
                             "Errore di Stack Overflow: troppe chiamate ricorsive annidate.".into(),
@@ -2119,7 +2240,10 @@ impl<'a> ExprParser<'a> {
                             StepResult::Finished => break,
                             StepResult::Error(e) => return Err(e),
                             StepResult::WaitingInput => {
-                                return Err("Input non supportato dentro una chiamata in espressione.".into());
+                                return Err(
+                                    "Input non supportato dentro una chiamata in espressione."
+                                        .into(),
+                                );
                             }
                             StepResult::BreakpointHit(_) => {}
                         }
@@ -2136,7 +2260,10 @@ impl<'a> ExprParser<'a> {
                             .unwrap_or(Value::Unassigned(rt));
                         return Ok(rv);
                     }
-                    return Err(format!("La procedura '{}' non restituisce un valore.", func.name));
+                    return Err(format!(
+                        "La procedura '{}' non restituisce un valore.",
+                        func.name
+                    ));
                 }
                 Err(format!("Funzione sconosciuta: '{name}'."))
             }
@@ -2195,9 +2322,18 @@ mod tests {
     fn evaluates_flowgorithm_operators_and_builtins() {
         let prog = Program::new();
         let mut interp = Interpreter::start(&prog);
-        assert_eq!(interp.eval_expr("1 + 3 ^ 2", &prog).unwrap(), Value::Real(10.0));
-        assert_eq!(interp.eval_expr("10 mod 3", &prog).unwrap(), Value::Integer(1));
-        assert_eq!(interp.eval_expr("10 % 3", &prog).unwrap(), Value::Integer(1));
+        assert_eq!(
+            interp.eval_expr("1 + 3 ^ 2", &prog).unwrap(),
+            Value::Real(10.0)
+        );
+        assert_eq!(
+            interp.eval_expr("10 mod 3", &prog).unwrap(),
+            Value::Integer(1)
+        );
+        assert_eq!(
+            interp.eval_expr("10 % 3", &prog).unwrap(),
+            Value::Integer(1)
+        );
         assert_eq!(
             interp.eval_expr("\"Ciao \" & 42", &prog).unwrap(),
             Value::String("Ciao 42".into())
@@ -2536,10 +2672,9 @@ mod tests {
             assert_eq!(frame.function_name, "Fattoriale");
             assert_eq!(frame.depth, depth);
             assert!(
-                frame
-                    .locals
-                    .iter()
-                    .any(|(name, ty, val)| name == "n" && ty == "Intero" && val == &expected_n.to_string()),
+                frame.locals.iter().any(|(name, ty, val)| name == "n"
+                    && ty == "Intero"
+                    && val == &expected_n.to_string()),
                 "Frame depth={depth} atteso n={expected_n}, trovato {:?}",
                 frame.locals
             );
@@ -3142,9 +3277,18 @@ mod tests {
     fn runtime_errors_are_reported_cleanly() {
         let prog = Program::new();
         let mut interp = Interpreter::start(&prog);
-        assert!(interp.eval_expr("10 / 0", &prog).unwrap_err().contains("Divisione per zero"));
-        assert!(interp.eval_expr("10 % 0", &prog).unwrap_err().contains("Modulo per zero"));
-        assert!(interp.eval_expr("Sqrt(-4)", &prog).unwrap_err().contains("negativo"));
+        assert!(interp
+            .eval_expr("10 / 0", &prog)
+            .unwrap_err()
+            .contains("Divisione per zero"));
+        assert!(interp
+            .eval_expr("10 % 0", &prog)
+            .unwrap_err()
+            .contains("Modulo per zero"));
+        assert!(interp
+            .eval_expr("Sqrt(-4)", &prog)
+            .unwrap_err()
+            .contains("negativo"));
         assert!(interp
             .eval_expr("nonEsiste + 1", &prog)
             .unwrap_err()

@@ -83,7 +83,10 @@ pub fn handle_jsonrpc_message(req: &Value) -> Option<Value> {
         })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let (text, is_error) = match call_tool(name, &args) {
                 Ok(t) => (t, false),
                 Err(e) => (e, true),
@@ -401,7 +404,11 @@ fn call_tool(name: &str, args: &Value) -> Result<String, String> {
 fn format_stmt_tree(stmts: &[Statement], indent: usize, out: &mut String) {
     let pad = "  ".repeat(indent);
     for s in stmts {
-        let incomplete = if s.is_incomplete() { " [INCOMPLETO]" } else { "" };
+        let incomplete = if s.is_incomplete() {
+            " [INCOMPLETO]"
+        } else {
+            ""
+        };
         out.push_str(&format!("{pad}- {}{incomplete}\n", s.display_text()));
         match &s.kind {
             StmtKind::If {

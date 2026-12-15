@@ -157,22 +157,31 @@ impl Statement {
     /// Indica se la figura è ancora "incompleta" (visualizzata in grigio come da manuale p. 34).
     pub fn is_incomplete(&self) -> bool {
         match &self.kind {
-            StmtKind::Declare { names, is_array, array_size, .. } => {
+            StmtKind::Declare {
+                names,
+                is_array,
+                array_size,
+                ..
+            } => {
                 names.is_empty()
                     || names.iter().all(|n| n.trim().is_empty())
                     || (*is_array && array_size.trim().is_empty())
             }
-            StmtKind::Assign { variable, expression } => {
-                variable.trim().is_empty() || expression.trim().is_empty()
-            }
+            StmtKind::Assign {
+                variable,
+                expression,
+            } => variable.trim().is_empty() || expression.trim().is_empty(),
             StmtKind::Input { variable } => variable.trim().is_empty(),
             StmtKind::Output { expression, .. } => expression.trim().is_empty(),
             StmtKind::If { condition, .. }
             | StmtKind::While { condition, .. }
             | StmtKind::Do { condition, .. } => condition.trim().is_empty(),
-            StmtKind::For { variable, start, end, .. } => {
-                variable.trim().is_empty() || start.trim().is_empty() || end.trim().is_empty()
-            }
+            StmtKind::For {
+                variable,
+                start,
+                end,
+                ..
+            } => variable.trim().is_empty() || start.trim().is_empty() || end.trim().is_empty(),
             StmtKind::Call { expression } => expression.trim().is_empty(),
             StmtKind::Comment { text } => text.trim().is_empty(),
             StmtKind::Breakpoint { .. } | StmtKind::TurtleHome => false,
@@ -212,7 +221,10 @@ impl Statement {
                     format!("{} {}", var_type.label_it(), names.join(", "))
                 }
             }
-            StmtKind::Assign { variable, expression } => {
+            StmtKind::Assign {
+                variable,
+                expression,
+            } => {
                 if self.is_incomplete() {
                     "Assegnazione".into()
                 } else {
@@ -226,7 +238,10 @@ impl Statement {
                     format!("Leggi {}", variable.trim())
                 }
             }
-            StmtKind::Output { expression, newline } => {
+            StmtKind::Output {
+                expression,
+                newline,
+            } => {
                 if self.is_incomplete() {
                     "Scrivi".into()
                 } else if *newline {
@@ -377,10 +392,9 @@ impl Function {
     }
 
     pub fn display_footer(&self) -> String {
-        if self.return_type.is_some()
-            && !self.return_var.trim().is_empty() {
-                return format!("Ritorna {}", self.return_var.trim());
-            }
+        if self.return_type.is_some() && !self.return_var.trim().is_empty() {
+            return format!("Ritorna {}", self.return_var.trim());
+        }
         "Fine".into()
     }
 }
@@ -394,15 +408,13 @@ pub struct InsertLocation {
     pub index: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ProgramMetadata {
     pub name: String,
     pub authors: String,
     pub about: String,
     pub saved: String,
 }
-
 
 /// Intero programma Flowgorithm (equivalente a un file `.fprg`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1057,13 +1069,14 @@ impl Program {
                     attrs,
                     self_closing,
                 } if name == "function" => {
-                    let fname = attrs
-                        .get("name")
-                        .cloned()
-                        .unwrap_or_else(|| "Main".into());
-                    let rtype = attrs
-                        .get("type")
-                        .and_then(|t| if t == "None" { None } else { VarType::parse(t) });
+                    let fname = attrs.get("name").cloned().unwrap_or_else(|| "Main".into());
+                    let rtype = attrs.get("type").and_then(|t| {
+                        if t == "None" {
+                            None
+                        } else {
+                            VarType::parse(t)
+                        }
+                    });
                     let rvar = attrs.get("variable").cloned().unwrap_or_default();
                     let mut func = Function {
                         name: fname,
@@ -1163,7 +1176,7 @@ impl Program {
                                     var_type: *vt,
                                     is_array: false,
                                     array_size: String::new(),
-                    array_cols: String::new(),
+                                    array_cols: String::new(),
                                 },
                             ));
                         }
@@ -1183,7 +1196,7 @@ impl Program {
                                         var_type: VarType::Real,
                                         is_array: false,
                                         array_size: String::new(),
-                    array_cols: String::new(),
+                                        array_cols: String::new(),
                                     },
                                 ));
                             }
@@ -1652,10 +1665,7 @@ fn write_stmts_xml(stmts: &[Statement], indent: usize, out: &mut String) {
                 ));
             }
             StmtKind::Comment { text } => {
-                out.push_str(&format!(
-                    "{pad}<comment text=\"{}\"/>\n",
-                    xml_escape(text)
-                ));
+                out.push_str(&format!("{pad}<comment text=\"{}\"/>\n", xml_escape(text)));
             }
             StmtKind::Breakpoint { condition } => {
                 out.push_str(&format!(
@@ -1809,7 +1819,8 @@ impl<'a> XmlReader<'a> {
                     while self.pos < self.bytes.len() && self.bytes[self.pos] != quote {
                         self.pos += 1;
                     }
-                    let val = xml_unescape(&String::from_utf8_lossy(&self.bytes[v_start..self.pos]));
+                    let val =
+                        xml_unescape(&String::from_utf8_lossy(&self.bytes[v_start..self.pos]));
                     if self.pos < self.bytes.len() {
                         self.pos += 1;
                     }
@@ -2000,10 +2011,7 @@ fn parse_stmts_until(
                         } else {
                             ForDirection::Increasing
                         };
-                        let step = attrs
-                            .get("step")
-                            .cloned()
-                            .unwrap_or_else(|| "1".into());
+                        let step = attrs.get("step").cloned().unwrap_or_else(|| "1".into());
                         let body = if self_closing {
                             Vec::new()
                         } else {
