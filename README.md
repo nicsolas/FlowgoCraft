@@ -8,6 +8,21 @@
   A <strong>cross-platform, fast, and open-source</strong> editor and runner for structured flowcharts, written in <strong>Rust</strong> (<code>eframe</code> / <code>egui</code>) and <strong>100% compatible with Flowgorithm v3 <code>.fprg</code> files</strong> — available natively on Windows, macOS, Linux, and in the browser via <strong>WebAssembly (WASM)</strong>.
 </p>
 
+<p align="center">
+  <a href="https://nicsolas.github.io/FlowgoCraft/"><img src="https://img.shields.io/badge/▶_Try_FlowgoCraft_Online-Web_App_(WASM)-2ea44f?style=for-the-badge&logo=webassembly&logoColor=white" alt="Try FlowgoCraft Online" /></a>
+  <a href="https://github.com/nicsolas/FlowgoCraft/releases/latest"><img src="https://img.shields.io/github/v/release/nicsolas/FlowgoCraft?style=for-the-badge&label=Download&color=0969da" alt="Latest Release" /></a>
+</p>
+
+<p align="center">
+  <a href="https://nicsolas.github.io/FlowgoCraft/?lang=en">🌐 Open Web App (English)</a>
+  &nbsp;·&nbsp;
+  <a href="https://nicsolas.github.io/FlowgoCraft/?lang=it">🇮🇹 Apri Web App (Italiano)</a>
+  &nbsp;·&nbsp;
+  <a href="https://nicsolas.github.io/FlowgoCraft/?exam=1">🔒 Exam Mode Online</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/nicsolas/FlowgoCraft/actions/workflows/ci.yml"><img src="https://github.com/nicsolas/FlowgoCraft/actions/workflows/ci.yml/badge.svg" alt="CI" valign="middle" /></a>
+</p>
+
 ---
 
 Designed for **high schools**, universities, and students who want to learn and "craft" algorithms without being locked into Windows or outdated software.
