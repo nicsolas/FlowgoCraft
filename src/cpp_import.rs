@@ -56,6 +56,24 @@ fn strip_preprocessor_and_block_comments(src: &str) -> String {
             line_start = false;
             continue;
         }
+        // Carattere letterale: copia intatto (evita che '"' o '#' o '/' confondano lo stripping)
+        if c == '\'' {
+            out.push(c);
+            i += 1;
+            while i < chars.len() {
+                let sc = chars[i];
+                out.push(sc);
+                i += 1;
+                if sc == '\\' && i < chars.len() {
+                    out.push(chars[i]);
+                    i += 1;
+                } else if sc == '\'' {
+                    break;
+                }
+            }
+            line_start = false;
+            continue;
+        }
         // Direttiva #include / #define / #pragma
         if line_start && c == '#' {
             while i < chars.len() && chars[i] != '\n' {
@@ -140,7 +158,11 @@ fn lex_cpp(src: &str) -> Vec<CppTok> {
             let mut s = String::new();
             while i < chars.len() && chars[i] != '\'' {
                 if chars[i] == '\\' && i + 1 < chars.len() {
-                    s.push(chars[i + 1]);
+                    match chars[i + 1] {
+                        'n' => s.push_str("\\n"),
+                        't' => s.push_str("\\t"),
+                        other => s.push(other),
+                    }
                     i += 2;
                 } else {
                     s.push(chars[i]);
@@ -227,34 +249,40 @@ impl CppParser {
 
     fn parse_cpp_type(&mut self) -> Option<Option<VarType>> {
         let save = self.pos;
+        let mut saw_int_modifier = false;
         // Salta eventuali qualificatori const / unsigned / long / short
-        while matches!(
-            self.peek_ident(),
-            Some("const" | "unsigned" | "signed" | "short" | "long" | "static")
-        ) {
-            self.pos += 1;
+        while let Some(kw) = self.peek_ident() {
+            match kw {
+                "const" | "static" => self.pos += 1,
+                "unsigned" | "signed" | "short" | "long" => {
+                    saw_int_modifier = true;
+                    self.pos += 1;
+                }
+                _ => break,
+            }
         }
-        let vt = match self.peek_ident()? {
-            "void" => {
+        let vt = match self.peek_ident() {
+            Some("void") => {
                 self.pos += 1;
                 Some(None)
             }
-            "int" | "size_t" => {
+            Some("int" | "size_t") => {
                 self.pos += 1;
                 Some(Some(VarType::Integer))
             }
-            "float" | "double" => {
+            Some("float" | "double") => {
                 self.pos += 1;
                 Some(Some(VarType::Real))
             }
-            "string" | "char" => {
+            Some("string" | "char") => {
                 self.pos += 1;
                 Some(Some(VarType::String))
             }
-            "bool" => {
+            Some("bool") => {
                 self.pos += 1;
                 Some(Some(VarType::Boolean))
             }
+            _ if saw_int_modifier => Some(Some(VarType::Integer)),
             _ => {
                 self.pos = save;
                 None
@@ -355,13 +383,52 @@ impl CppParser {
         is_main: bool,
         ret_var: &str,
     ) -> Result<Vec<Statement>, String> {
+        let (stmts, _) = self.parse_block_contents_ex(is_main, ret_var)?;
+        Ok(stmts)
+    }
+
+    fn parse_block_contents_ex(
+        &mut self,
+        is_main: bool,
+        ret_var: &str,
+    ) -> Result<(Vec<Statement>, bool), String> {
         let mut stmts = Vec::new();
+        let mut returned = false;
         while self.pos < self.tokens.len() && !self.is_sym("}") {
-            let mut parsed = self.parse_statement(is_main, ret_var)?;
-            stmts.append(&mut parsed);
+            let (mut parsed, stmt_returns, if_true_returns_no_else) =
+                self.parse_statement_ex(is_main, ret_var)?;
+            if !returned {
+                if if_true_returns_no_else && parsed.len() == 1 {
+                    let (rest, rest_returns) = self.parse_block_contents_ex(is_main, ret_var)?;
+                    if let Some(StmtKind::If { false_branch, .. }) =
+                        parsed.first_mut().map(|s| &mut s.kind)
+                    {
+                        *false_branch = rest;
+                    }
+                    stmts.append(&mut parsed);
+                    return Ok((stmts, rest_returns));
+                }
+                stmts.append(&mut parsed);
+                if stmt_returns {
+                    returned = true;
+                }
+            }
         }
         self.eat_sym("}");
-        Ok(stmts)
+        Ok((stmts, returned))
+    }
+
+    fn parse_block_or_single_ex(
+        &mut self,
+        is_main: bool,
+        ret_var: &str,
+    ) -> Result<(Vec<Statement>, bool), String> {
+        if self.eat_sym("{") {
+            self.parse_block_contents_ex(is_main, ret_var)
+        } else {
+            let (stmts, returns, _) = self.parse_statement_ex(is_main, ret_var)?;
+            Ok((stmts, returns))
+        }
     }
 
     fn parse_block_or_single(
@@ -369,67 +436,70 @@ impl CppParser {
         is_main: bool,
         ret_var: &str,
     ) -> Result<Vec<Statement>, String> {
-        if self.eat_sym("{") {
-            self.parse_block_contents(is_main, ret_var)
-        } else {
-            self.parse_statement(is_main, ret_var)
-        }
+        let (stmts, _) = self.parse_block_or_single_ex(is_main, ret_var)?;
+        Ok(stmts)
     }
 
-    fn parse_statement(
+    /// Restituisce `(istruzioni, termina_sempre_con_return, if_senza_else_che_ritorna_nel_ramo_vero)`.
+    fn parse_statement_ex(
         &mut self,
         is_main: bool,
         ret_var: &str,
-    ) -> Result<Vec<Statement>, String> {
+    ) -> Result<(Vec<Statement>, bool, bool), String> {
         if self.eat_sym(";") {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false, false));
         }
         if self.is_sym("{") {
             self.pos += 1;
-            return self.parse_block_contents(is_main, ret_var);
+            let (stmts, ret) = self.parse_block_contents_ex(is_main, ret_var)?;
+            return Ok((stmts, ret, false));
         }
 
         // Parole chiave di controllo
         match self.peek_ident() {
             Some("if") => return self.parse_if(is_main, ret_var),
-            Some("while") => return self.parse_while(is_main, ret_var),
-            Some("do") => return self.parse_do(is_main, ret_var),
-            Some("for") => return self.parse_for(is_main, ret_var),
+            Some("while") => return self.parse_while(is_main, ret_var).map(|s| (s, false, false)),
+            Some("do") => return self.parse_do(is_main, ret_var).map(|s| (s, false, false)),
+            Some("for") => return self.parse_for(is_main, ret_var).map(|s| (s, false, false)),
             Some("return") => {
                 self.pos += 1;
                 let expr_toks = self.collect_until_semicolon();
                 if is_main || expr_toks.is_empty() || ret_var.is_empty() {
-                    return Ok(Vec::new());
+                    return Ok((Vec::new(), true, false));
                 }
                 let id = self.program.alloc_id();
-                return Ok(vec![Statement::new(
-                    id,
-                    StmtKind::Assign {
-                        variable: ret_var.to_string(),
-                        expression: tokens_to_expr(&expr_toks),
-                    },
-                )]);
+                return Ok((
+                    vec![Statement::new(
+                        id,
+                        StmtKind::Assign {
+                            variable: ret_var.to_string(),
+                            expression: tokens_to_expr(&expr_toks),
+                        },
+                    )],
+                    true,
+                    false,
+                ));
             }
-            Some("cin") => return self.parse_cin(),
-            Some("cout") => return self.parse_cout(),
+            Some("cin") => return self.parse_cin().map(|s| (s, false, false)),
+            Some("cout") => return self.parse_cout().map(|s| (s, false, false)),
             Some("system") => {
                 self.skip_until_semicolon();
-                return Ok(Vec::new());
+                return Ok((Vec::new(), false, false));
             }
-            Some("swap") => return self.parse_swap(),
+            Some("swap") => return self.parse_swap().map(|s| (s, false, false)),
             _ => {}
         }
 
         // Dichiarazione di variabili/array?
         let save = self.pos;
         if let Some(Some(vt)) = self.parse_cpp_type() {
-            return self.parse_declaration(vt);
+            return self.parse_declaration(vt).map(|s| (s, false, false));
         }
         self.pos = save;
 
         // Assegnazione, incremento/decremento o chiamata funzione
         let line_toks = self.collect_until_semicolon();
-        Ok(self.parse_expr_statement(&line_toks))
+        Ok((self.parse_expr_statement(&line_toks), false, false))
     }
 
     fn parse_declaration(&mut self, var_type: VarType) -> Result<Vec<Statement>, String> {
@@ -452,7 +522,7 @@ impl CppParser {
                     self.pos += 1;
                 }
                 self.eat_sym("]");
-                let size_expr = if size_toks.is_empty() {
+                let mut size_expr = if size_toks.is_empty() {
                     "10".to_string()
                 } else {
                     tokens_to_expr(&size_toks)
@@ -472,36 +542,92 @@ impl CppParser {
                         tokens_to_expr(&col_toks)
                     };
                 }
-                // Eventuale inizializzatore `= { ... }` (1D)
+                // Eventuale inizializzatore `= { ... }` (1D e 2D `{{...}, {...}}`)
                 if self.eat_sym("=") && self.eat_sym("{") {
-                    let mut idx = 0usize;
-                    let mut elem_toks = Vec::new();
-                    let mut brace_depth = 0i32;
-                    while self.pos < self.tokens.len() {
-                        if brace_depth == 0 && self.is_sym("}") {
-                            break;
-                        }
-                        if self.is_sym("{") {
-                            brace_depth += 1;
-                            self.pos += 1;
-                        } else if self.is_sym("}") {
-                            brace_depth -= 1;
-                            self.pos += 1;
-                        } else if brace_depth == 0 && self.eat_sym(",") {
-                            if !elem_toks.is_empty() && cols_expr.is_empty() {
-                                init_assigns.push((format!("{name}[{idx}]"), tokens_to_expr(&elem_toks)));
-                                elem_toks.clear();
-                                idx += 1;
+                    if cols_expr.is_empty() {
+                        let mut idx = 0usize;
+                        let mut elem_toks = Vec::new();
+                        let mut brace_depth = 0i32;
+                        while self.pos < self.tokens.len() {
+                            if brace_depth == 0 && self.is_sym("}") {
+                                break;
                             }
-                        } else {
-                            elem_toks.push(self.tokens[self.pos].clone());
-                            self.pos += 1;
+                            if self.is_sym("{") {
+                                brace_depth += 1;
+                                self.pos += 1;
+                            } else if self.is_sym("}") {
+                                brace_depth -= 1;
+                                self.pos += 1;
+                            } else if brace_depth == 0 && self.eat_sym(",") {
+                                if !elem_toks.is_empty() {
+                                    init_assigns.push((
+                                        format!("{name}[{idx}]"),
+                                        tokens_to_expr(&elem_toks),
+                                    ));
+                                    elem_toks.clear();
+                                    idx += 1;
+                                }
+                            } else {
+                                elem_toks.push(self.tokens[self.pos].clone());
+                                self.pos += 1;
+                            }
                         }
+                        if !elem_toks.is_empty() {
+                            init_assigns
+                                .push((format!("{name}[{idx}]"), tokens_to_expr(&elem_toks)));
+                            idx += 1;
+                        }
+                        if size_toks.is_empty() && idx > 0 {
+                            size_expr = idx.to_string();
+                        }
+                        self.eat_sym("}");
+                    } else {
+                        let mut row_idx = 0usize;
+                        let mut col_idx = 0usize;
+                        let mut elem_toks = Vec::new();
+                        let mut brace_depth = 0i32;
+                        while self.pos < self.tokens.len() {
+                            if brace_depth == 0 && self.is_sym("}") {
+                                break;
+                            }
+                            if self.is_sym("{") {
+                                brace_depth += 1;
+                                self.pos += 1;
+                            } else if self.is_sym("}") {
+                                if brace_depth == 1 {
+                                    if !elem_toks.is_empty() {
+                                        init_assigns.push((
+                                            format!("{name}[{row_idx}][{col_idx}]"),
+                                            tokens_to_expr(&elem_toks),
+                                        ));
+                                        elem_toks.clear();
+                                    }
+                                    row_idx += 1;
+                                    col_idx = 0;
+                                }
+                                brace_depth -= 1;
+                                self.pos += 1;
+                            } else if brace_depth == 1 && self.eat_sym(",") {
+                                if !elem_toks.is_empty() {
+                                    init_assigns.push((
+                                        format!("{name}[{row_idx}][{col_idx}]"),
+                                        tokens_to_expr(&elem_toks),
+                                    ));
+                                    elem_toks.clear();
+                                    col_idx += 1;
+                                }
+                            } else if brace_depth == 0 && self.eat_sym(",") {
+                                // separatore tra righe `{...}, {...}`
+                            } else {
+                                elem_toks.push(self.tokens[self.pos].clone());
+                                self.pos += 1;
+                            }
+                        }
+                        if size_toks.is_empty() && row_idx > 0 {
+                            size_expr = row_idx.to_string();
+                        }
+                        self.eat_sym("}");
                     }
-                    if !elem_toks.is_empty() && cols_expr.is_empty() {
-                        init_assigns.push((format!("{name}[{idx}]"), tokens_to_expr(&elem_toks)));
-                    }
-                    self.eat_sym("}");
                 }
                 let id = self.program.alloc_id();
                 out.push(Statement::new(
@@ -616,7 +742,7 @@ impl CppParser {
                 let is_endl = seg.len() == 1
                     && (matches!(&seg[0], CppTok::Ident(s) if s == "endl")
                         || matches!(&seg[0], CppTok::Str(s) if s == "\\n")
-                        || matches!(&seg[0], CppTok::Char(s) if s == "n" || s == "\\n"));
+                        || matches!(&seg[0], CppTok::Char(s) if s == "\\n"));
                 if is_endl {
                     let expr = if parts.is_empty() {
                         "\"\"".to_string()
@@ -717,25 +843,36 @@ impl CppParser {
         Ok(out)
     }
 
-    fn parse_if(&mut self, is_main: bool, ret_var: &str) -> Result<Vec<Statement>, String> {
+    fn parse_if(
+        &mut self,
+        is_main: bool,
+        ret_var: &str,
+    ) -> Result<(Vec<Statement>, bool, bool), String> {
         self.pos += 1; // salta `if`
         let cond_toks = self.collect_paren_group();
-        let true_branch = self.parse_block_or_single(is_main, ret_var)?;
-        let false_branch = if self.peek_ident() == Some("else") {
+        let (true_branch, true_returns) = self.parse_block_or_single_ex(is_main, ret_var)?;
+        let (has_else, false_branch, false_returns) = if self.peek_ident() == Some("else") {
             self.pos += 1;
-            self.parse_block_or_single(is_main, ret_var)?
+            let (fb, fr) = self.parse_block_or_single_ex(is_main, ret_var)?;
+            (true, fb, fr)
         } else {
-            Vec::new()
+            (false, Vec::new(), false)
         };
         let id = self.program.alloc_id();
-        Ok(vec![Statement::new(
-            id,
-            StmtKind::If {
-                condition: tokens_to_expr(&cond_toks),
-                true_branch,
-                false_branch,
-            },
-        )])
+        let always_returns = has_else && true_returns && false_returns;
+        let true_returns_no_else = !has_else && true_returns;
+        Ok((
+            vec![Statement::new(
+                id,
+                StmtKind::If {
+                    condition: tokens_to_expr(&cond_toks),
+                    true_branch,
+                    false_branch,
+                },
+            )],
+            always_returns,
+            true_returns_no_else,
+        ))
     }
 
     fn parse_while(&mut self, is_main: bool, ret_var: &str) -> Result<Vec<Statement>, String> {
@@ -819,7 +956,7 @@ impl CppParser {
         }
 
         // Fallback pulito a While per cicli for non standard
-        let mut out = self.parse_expr_statement(&parts[0]);
+        let mut out = self.parse_for_init_fallback(&parts[0]);
         let mut while_body = body;
         if parts.len() >= 3 {
             while_body.extend(self.parse_expr_statement(&parts[2]));
@@ -840,25 +977,102 @@ impl CppParser {
         Ok(out)
     }
 
+    fn parse_for_init_fallback(&mut self, init_toks: &[CppTok]) -> Vec<Statement> {
+        if init_toks.is_empty() {
+            return Vec::new();
+        }
+        // Riconosce dichiarazioni nell'header del `for` (es. `int i = 1` o `double x = 0.5`)
+        let mut idx = 0usize;
+        let mut saw_int_mod = false;
+        while let Some(CppTok::Ident(kw)) = init_toks.get(idx) {
+            match kw.as_str() {
+                "const" | "static" => idx += 1,
+                "unsigned" | "signed" | "short" | "long" => {
+                    saw_int_mod = true;
+                    idx += 1;
+                }
+                _ => break,
+            }
+        }
+        let decl_type = match init_toks.get(idx) {
+            Some(CppTok::Ident(t)) if matches!(t.as_str(), "int" | "size_t") => {
+                idx += 1;
+                Some(VarType::Integer)
+            }
+            Some(CppTok::Ident(t)) if matches!(t.as_str(), "float" | "double") => {
+                idx += 1;
+                Some(VarType::Real)
+            }
+            Some(CppTok::Ident(t)) if matches!(t.as_str(), "string" | "char") => {
+                idx += 1;
+                Some(VarType::String)
+            }
+            Some(CppTok::Ident(t)) if t == "bool" => {
+                idx += 1;
+                Some(VarType::Boolean)
+            }
+            _ if saw_int_mod => Some(VarType::Integer),
+            _ => None,
+        };
+        if let Some(vt) = decl_type {
+            let mut out = Vec::new();
+            if let Some(CppTok::Ident(var)) = init_toks.get(idx) {
+                if self.declared_in_func.insert(var.to_ascii_lowercase()) {
+                    let did = self.program.alloc_id();
+                    out.push(Statement::new(
+                        did,
+                        StmtKind::Declare {
+                            names: vec![var.clone()],
+                            var_type: vt,
+                            is_array: false,
+                            array_size: String::new(),
+                            array_cols: String::new(),
+                        },
+                    ));
+                }
+                out.extend(self.parse_expr_statement(&init_toks[idx..]));
+                return out;
+            }
+        }
+        self.parse_expr_statement(init_toks)
+    }
+
     fn parse_expr_statement(&mut self, toks: &[CppTok]) -> Vec<Statement> {
         if toks.is_empty() {
             return Vec::new();
         }
-        // `x++` o `++x` o `x--` o `--x`
-        if toks.len() == 2 {
-            if let (CppTok::Ident(v), CppTok::Sym(op)) | (CppTok::Sym(op), CppTok::Ident(v)) =
-                (&toks[0], &toks[1])
-            {
+        // `x++`, `++x`, `arr[i]++`, `m[r][c]--`, ecc.
+        if toks.len() >= 2 {
+            if let Some(CppTok::Sym(op)) = toks.last() {
                 if op == "++" || op == "--" {
-                    let sign = if op == "++" { "+" } else { "-" };
-                    let id = self.program.alloc_id();
-                    return vec![Statement::new(
-                        id,
-                        StmtKind::Assign {
-                            variable: v.clone(),
-                            expression: format!("{v} {sign} 1"),
-                        },
-                    )];
+                    let target = tokens_to_expr(&toks[..toks.len() - 1]);
+                    if !target.is_empty() {
+                        let sign = if op == "++" { "+" } else { "-" };
+                        let id = self.program.alloc_id();
+                        return vec![Statement::new(
+                            id,
+                            StmtKind::Assign {
+                                variable: target.clone(),
+                                expression: format!("{target} {sign} 1"),
+                            },
+                        )];
+                    }
+                }
+            }
+            if let Some(CppTok::Sym(op)) = toks.first() {
+                if op == "++" || op == "--" {
+                    let target = tokens_to_expr(&toks[1..]);
+                    if !target.is_empty() {
+                        let sign = if op == "++" { "+" } else { "-" };
+                        let id = self.program.alloc_id();
+                        return vec![Statement::new(
+                            id,
+                            StmtKind::Assign {
+                                variable: target.clone(),
+                                expression: format!("{target} {sign} 1"),
+                            },
+                        )];
+                    }
                 }
             }
         }
@@ -971,14 +1185,35 @@ fn try_extract_for_parts(
     }
     let start = tokens_to_expr(&rest[2..]);
 
-    // Cond: `i < end` | `i <= end` | `i > end` | `i >= end`
+    // Cond: `i < end` | `i <= end` | `i > end` | `i >= end` (senza operatori logici/relazionali composti)
     if !matches!(cond.first(), Some(CppTok::Ident(v)) if v == var) {
         return None;
     }
     let CppTok::Sym(op) = cond.get(1)? else {
         return None;
     };
-    let raw_end = tokens_to_expr(&cond[2..]);
+    let end_toks = &cond[2..];
+    if end_toks.is_empty() {
+        return None;
+    }
+    let mut depth = 0i32;
+    for t in end_toks {
+        match t {
+            CppTok::Sym(s) if s == "(" || s == "[" => depth += 1,
+            CppTok::Sym(s) if s == ")" || s == "]" => depth -= 1,
+            CppTok::Sym(s)
+                if depth == 0
+                    && matches!(
+                        s.as_str(),
+                        "&&" | "||" | "==" | "!=" | "<" | "<=" | ">" | ">="
+                    ) =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    let raw_end = tokens_to_expr(end_toks);
     let (dir, end) = match op.as_str() {
         "<" => (ForDirection::Increasing, format!("{raw_end} - 1")),
         "<=" => (ForDirection::Increasing, raw_end),
@@ -987,16 +1222,54 @@ fn try_extract_for_parts(
         _ => return None,
     };
 
-    // Update: `i++`, `++i`, `i--`, `--i`, `i += k`, `i -= k`
+    // Update: `i++`, `++i`, `i += k`, `i = i + k` (per Increasing) o corrispondenti `--`/`-=`/`-` (per Decreasing)
+    let expected_inc = matches!(dir, ForDirection::Increasing);
     let step = if upd.len() == 2 {
-        "1".to_string()
-    } else if upd.len() >= 3 && matches!(&upd[1], CppTok::Sym(s) if s == "+=" || s == "-=") {
+        match (&upd[0], &upd[1]) {
+            (CppTok::Ident(v), CppTok::Sym(s)) | (CppTok::Sym(s), CppTok::Ident(v))
+                if v == var && ((expected_inc && s == "++") || (!expected_inc && s == "--")) =>
+            {
+                "1".to_string()
+            }
+            _ => return None,
+        }
+    } else if upd.len() >= 3
+        && matches!(&upd[0], CppTok::Ident(v) if v == var)
+        && matches!(&upd[1], CppTok::Sym(s) if (expected_inc && s == "+=") || (!expected_inc && s == "-="))
+    {
         tokens_to_expr(&upd[2..])
+    } else if upd.len() >= 5
+        && matches!(&upd[0], CppTok::Ident(v) if v == var)
+        && matches!(&upd[1], CppTok::Sym(s) if s == "=")
+        && matches!(&upd[2], CppTok::Ident(v) if v == var)
+        && matches!(&upd[3], CppTok::Sym(s) if (expected_inc && s == "+") || (!expected_inc && s == "-"))
+    {
+        tokens_to_expr(&upd[4..])
     } else {
-        "1".to_string()
+        return None;
     };
 
     Some((has_type, var.clone(), start, end, dir, step))
+}
+
+fn flowgorithm_string_expr(s: &str) -> String {
+    if !s.contains('"') {
+        return format!("\"{s}\"");
+    }
+    let mut parts = Vec::new();
+    for (i, seg) in s.split('"').enumerate() {
+        if i > 0 {
+            parts.push("ToChar(34)".to_string());
+        }
+        if !seg.is_empty() {
+            parts.push(format!("\"{seg}\""));
+        }
+    }
+    if parts.is_empty() {
+        "\"\"".to_string()
+    } else {
+        parts.join(" & ")
+    }
 }
 
 fn tokens_to_expr(toks: &[CppTok]) -> String {
@@ -1005,17 +1278,18 @@ fn tokens_to_expr(toks: &[CppTok]) -> String {
         let piece = match t {
             CppTok::Ident(s) => match s.as_str() {
                 "sqrt" => "Sqrt".to_string(),
-                "abs" => "Abs".to_string(),
+                "abs" | "fabs" => "Abs".to_string(),
                 _ => s.clone(),
             },
             CppTok::Number(n) => n.clone(),
-            CppTok::Str(s) => format!("\"{}\"", s.replace("\\n", "")),
-            CppTok::Char(s) => format!("\"{s}\""),
+            CppTok::Str(s) => flowgorithm_string_expr(&s.replace("\\n", "")),
+            CppTok::Char(s) => flowgorithm_string_expr(s),
             CppTok::Sym(s) => s.clone(),
         };
         if i > 0 {
             let prev = &toks[i - 1];
-            let no_space = matches!(t, CppTok::Sym(s) if matches!(s.as_str(), "(" | ")" | "[" | "]" | ","))
+            let no_space = matches!(t, CppTok::Sym(s) if matches!(s.as_str(), ")" | "[" | "]" | ","))
+                || (matches!(t, CppTok::Sym(s) if s == "(") && matches!(prev, CppTok::Ident(_)))
                 || matches!(prev, CppTok::Sym(s) if matches!(s.as_str(), "(" | "[" | "!"));
             if !no_space {
                 out.push(' ');
@@ -1070,5 +1344,280 @@ int main() {
         let mut interp = Interpreter::start(&prog);
         while !matches!(interp.step(&prog), StepResult::Finished) {}
         assert_eq!(interp.console.last().unwrap().text, "2 5");
+    }
+
+    fn run_cpp(source: &str, inputs: &[&str]) -> Vec<String> {
+        let prog = import_cpp(source).expect("Import C++ fallito");
+        let mut interp = Interpreter::start(&prog);
+        let mut in_idx = 0usize;
+        loop {
+            match interp.step(&prog) {
+                StepResult::Continue | StepResult::BreakpointHit(_) => {}
+                StepResult::WaitingInput => {
+                    let val = inputs
+                        .get(in_idx)
+                        .unwrap_or_else(|| panic!("Input #{in_idx} mancante nel test C++"));
+                    in_idx += 1;
+                    interp.submit_input(val).unwrap();
+                }
+                StepResult::Finished => break,
+                StepResult::Error(e) => panic!("Errore esecuzione C++ importato: {e}"),
+            }
+        }
+        interp.console.into_iter().map(|c| c.text).collect()
+    }
+
+    #[test]
+    fn imports_and_executes_nested_for_while_and_do_while_loops() {
+        let cpp = r#"
+#include <iostream>
+using namespace std;
+int main() {
+    // Nested for: somma tabella 3x3
+    int total = 0;
+    for (int i = 1; i <= 3; i++) {
+        for (int j = 1; j <= 3; j++) {
+            total += i * j;
+        }
+    }
+
+    // Decreasing for con passo 2
+    int dec_sum = 0;
+    for (int k = 10; k >= 2; k -= 2) {
+        dec_sum += k;
+    }
+
+    // For non standard (moltiplicativo) -> fallback a While con dichiarazione int
+    int pow_count = 0;
+    for (int p = 1; p <= 16; p *= 2) {
+        pow_count++;
+    }
+
+    // For con condizione composta -> fallback a While
+    int early = 0;
+    for (int m = 0; m < 10 && early < 6; m++) {
+        early += m;
+    }
+
+    // While annidato e do-while (esegue almeno una volta anche se condizione falsa)
+    int w = 0;
+    int outer = 0;
+    while (outer < 3) {
+        int inner = 0;
+        while (inner < 2) {
+            w++;
+            inner++;
+        }
+        outer++;
+    }
+
+    int dw = 0;
+    do {
+        dw += 5;
+    } while (dw < 5);
+
+    int dw_once = 0;
+    do {
+        dw_once++;
+    } while (false);
+
+    cout << total << "," << dec_sum << "," << pow_count << "," << early << "," << w << "," << dw << "," << dw_once << endl;
+    return 0;
+}
+"#;
+        let out = run_cpp(cpp, &[]);
+        // total = (1+2+3)*(1+2+3) = 36
+        // dec_sum = 10+8+6+4+2 = 30
+        // pow_count = 5 (1,2,4,8,16)
+        // early = 0+1+2+3 = 6
+        // w = 3*2 = 6, dw = 5, dw_once = 1
+        assert_eq!(out.last().unwrap(), "36,30,5,6,6,5,1");
+    }
+
+    #[test]
+    fn imports_and_executes_if_else_if_else_chains() {
+        let cpp = r#"
+#include <iostream>
+using namespace std;
+
+string classify(int score) {
+    string grade = "";
+    if (score >= 90) {
+        grade = "A";
+    } else if (score >= 75) {
+        grade = "B";
+    } else if (score >= 60)
+        grade = "C";
+    else {
+        grade = "F";
+    }
+    return grade;
+}
+
+int main() {
+    cout << classify(95) << "-" << classify(80) << "-" << classify(60) << "-" << classify(42) << endl;
+    return 0;
+}
+"#;
+        let out = run_cpp(cpp, &[]);
+        assert_eq!(out.last().unwrap(), "A-B-C-F");
+    }
+
+    #[test]
+    fn strips_comments_preserving_strings_and_char_literals() {
+        let cpp = r#"
+// Commento iniziale di riga
+#include <iostream>
+/* Commento a blocco
+   su più righe con int fake() {} e #define ignorati */
+using namespace std;
+
+int main() {
+    string url = "http://example.com /* keep */"; // commento inline
+    /* commento prima */ int x = 10; /* commento dopo */
+    char quote = '"';
+    char slash = '/';
+    char letter_n = 'n';
+    cout << url << endl;
+    cout << quote << slash << letter_n << '\n';
+    cout << x << endl;
+    return 0;
+}
+"#;
+        let out = run_cpp(cpp, &[]);
+        assert_eq!(out[0], "http://example.com /* keep */");
+        assert_eq!(out[1], "\"/n");
+        assert_eq!(out[2], "10");
+    }
+
+    #[test]
+    fn imports_and_executes_compound_expressions_and_operators() {
+        let cpp = r#"
+#include <iostream>
+#include <cmath>
+using namespace std;
+int main() {
+    int a = 10, b = 3;
+    int r = (a + b) * 2 - (a % b);
+    a += 5;
+    a -= 3;
+    a *= 2;
+    a /= 4;
+    a %= 4;
+
+    bool ok = (r == 25) && !(b > 10 || a != 2);
+    double root = sqrt(81.0) + fabs(-3.5);
+
+    int counts[] = {1, 2, 3};
+    counts[1]++;
+    --counts[2];
+
+    long big = 100;
+    big += counts[0] + counts[1] + counts[2];
+
+    cout << r << "|" << a << "|" << ok << "|" << root << "|" << big << endl;
+    return 0;
+}
+"#;
+        let out = run_cpp(cpp, &[]);
+        // r = 13*2 - 1 = 25
+        // a: 10 -> 15 -> 12 -> 24 -> 6 -> 2
+        // ok = true
+        // root = 9.0 + 3.5 = 12.5
+        // counts = {1, 3, 2} -> sum 6 -> big = 106
+        assert_eq!(out.last().unwrap(), "25|2|true|12.5|106");
+    }
+
+    #[test]
+    fn imports_and_executes_2d_matrix_declaration_init_indexing_and_function() {
+        let cpp = r#"
+#include <iostream>
+using namespace std;
+
+int trace2d(int m[3][3], int n) {
+    int sum = 0;
+    for (int i = 0; i < n; i++) {
+        sum += m[i][i];
+    }
+    return sum;
+}
+
+int main() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    a[1][2] += 10;
+    int s1 = 0;
+    for (int r = 0; r < 2; r++) {
+        for (int c = 0; c < 3; c++) {
+            s1 += a[r][c];
+        }
+    }
+
+    int mat[3][3];
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            mat[i][j] = (i + 1) * 10 + (j + 1);
+        }
+    }
+    int tr = trace2d(mat, 3);
+    cout << s1 << ":" << tr << endl;
+    return 0;
+}
+"#;
+        let out = run_cpp(cpp, &[]);
+        // s1 = 1+2+3+4+5+16 = 31
+        // mat diagonal = 11 + 22 + 33 = 66
+        assert_eq!(out.last().unwrap(), "31:66");
+    }
+
+    #[test]
+    fn imports_and_executes_user_functions_prototypes_and_recursion() {
+        let cpp = r#"
+#include <iostream>
+using namespace std;
+
+int fact(int n);
+int fib(int n);
+
+void announce(string label, int val) {
+    cout << label << "=" << val << endl;
+}
+
+int main() {
+    int n;
+    cin >> n;
+    int f = fact(n);
+    int g = fib(n + 1);
+    announce("fact", f);
+    announce("fib", g);
+    return 0;
+}
+
+int fact(int n) {
+    if (n <= 1) return 1;
+    return n * fact(n - 1);
+}
+
+int fib(int n) {
+    if (n <= 1) {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+"#;
+        let prog = import_cpp(cpp).unwrap();
+        // Main deve essere sempre in posizione 0 anche se preceduta da `announce`
+        assert_eq!(prog.functions[0].name, "Main");
+        assert_eq!(prog.functions.len(), 4);
+
+        let out = run_cpp(cpp, &["5"]);
+        // fact(5) = 120, fib(6) = 8
+        assert_eq!(out, vec!["5", "fact=120", "fib=8"]);
+    }
+
+    #[test]
+    fn rejects_cpp_without_functions() {
+        let err = import_cpp("// solo commenti\n#include <iostream>\nusing namespace std;\n")
+            .unwrap_err();
+        assert!(err.contains("Nessuna funzione trovata"));
     }
 }
