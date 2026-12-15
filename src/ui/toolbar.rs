@@ -229,6 +229,12 @@ impl FlowApp {
                             self.zoom = 1.0;
                             ui.close();
                         }
+                        if ui
+                            .checkbox(&mut self.show_minimap, t.menu_show_minimap)
+                            .clicked()
+                        {
+                            ui.close();
+                        }
                         ui.separator();
                         if ui.button(t.menu_choose_theme).clicked() {
                             self.show_theme_picker = true;
@@ -455,6 +461,7 @@ impl FlowApp {
                             }
                         })
                         .unwrap_or_else(|| t.main_short.into());
+                    let prev_func = self.current_func;
                     egui::ComboBox::from_id_salt("tb_func")
                         .selected_text(cur_name)
                         .width(105.0)
@@ -468,6 +475,10 @@ impl FlowApp {
                                 ui.selectable_value(&mut self.current_func, idx, lbl);
                             }
                         });
+                    if self.current_func != prev_func {
+                        self.drag_state.clear();
+                        self.selected_stmt = None;
+                    }
                     if icon_button(ui, t.tb_funcs, self.show_func_manager, draw_icon_funcs)
                         .clicked()
                     {
@@ -475,12 +486,16 @@ impl FlowApp {
                     }
                     ui.separator();
 
-                    // Zoom
+                    // Zoom + Minimappa
                     if icon_button(ui, t.tb_zoom_in, false, draw_icon_zoom_in).clicked() {
                         self.zoom = (self.zoom + 0.15).min(2.0);
                     }
                     if icon_button(ui, t.tb_zoom_out, false, draw_icon_zoom_out).clicked() {
                         self.zoom = (self.zoom - 0.15).max(0.5);
+                    }
+                    if icon_button(ui, t.tb_minimap, self.show_minimap, draw_icon_minimap).clicked()
+                    {
+                        self.show_minimap = !self.show_minimap;
                     }
                     ui.separator();
 
@@ -937,4 +952,42 @@ fn draw_icon_palette(p: &egui::Painter, r: Rect) {
         Color32::from_rgb(75, 135, 225),
     );
     p.circle_stroke(c, rad, Stroke::new(1.0_f32, Color32::from_rgb(80, 80, 80)));
+}
+
+fn draw_icon_minimap(p: &egui::Painter, r: Rect) {
+    p.rect_filled(r, 1.5, Color32::WHITE);
+    p.rect_stroke(
+        r,
+        1.5,
+        Stroke::new(1.0_f32, Color32::from_rgb(70, 95, 130)),
+        egui::StrokeKind::Inside,
+    );
+    // Mini flowchart blocks inside
+    let cx = r.center().x;
+    p.rect_filled(
+        Rect::from_center_size(Pos2::new(cx, r.top() + 4.0), Vec2::new(6.0, 2.5)),
+        1.0,
+        Color32::from_rgb(165, 120, 200),
+    );
+    p.rect_filled(
+        Rect::from_center_size(Pos2::new(cx, r.center().y), Vec2::new(7.0, 3.0)),
+        0.5,
+        Color32::from_rgb(80, 155, 220),
+    );
+    p.rect_filled(
+        Rect::from_center_size(Pos2::new(cx, r.bottom() - 4.0), Vec2::new(6.0, 2.5)),
+        1.0,
+        Color32::from_rgb(80, 175, 105),
+    );
+    // Viewport indicator corner box
+    let vp = Rect::from_min_max(
+        Pos2::new(r.left() + 2.0, r.top() + 2.0),
+        Pos2::new(r.right() - 2.0, r.center().y + 3.0),
+    );
+    p.rect_stroke(
+        vp,
+        1.0,
+        Stroke::new(1.1_f32, Color32::from_rgb(225, 130, 30)),
+        egui::StrokeKind::Inside,
+    );
 }

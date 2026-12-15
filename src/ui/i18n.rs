@@ -1,4 +1,6 @@
 use crate::model::VarType;
+use crate::settings::UiLang;
+use crate::theme::BlockStyleKind;
 use crate::ui::ExecutionSpeed;
 
 /// Lingua dell'interfaccia utente (Italiano / English).
@@ -26,6 +28,27 @@ impl Lang {
 
     pub const fn is_en(self) -> bool {
         matches!(self, Self::En)
+    }
+
+    pub const fn from_ui_lang(lang: UiLang) -> Self {
+        match lang {
+            UiLang::It => Self::It,
+            UiLang::En => Self::En,
+        }
+    }
+
+    pub const fn to_ui_lang(self) -> UiLang {
+        match self {
+            Self::It => UiLang::It,
+            Self::En => UiLang::En,
+        }
+    }
+
+    pub fn block_style_label(self, kind: BlockStyleKind) -> &'static str {
+        match self {
+            Self::It => kind.label_it(),
+            Self::En => kind.label_en(),
+        }
     }
 
     pub const fn tr(self) -> &'static Strings {
@@ -427,20 +450,6 @@ impl Lang {
         }
     }
 
-    pub fn fmt_grader_outcome(self, passed: usize, total: usize) -> String {
-        match self {
-            Self::It => format!("Esito: {passed}/{total} test superati"),
-            Self::En => format!("Result: {passed}/{total} tests passed"),
-        }
-    }
-
-    pub fn fmt_grader_status(self, passed: usize, total: usize) -> String {
-        match self {
-            Self::It => format!("Auto-Grader: {passed}/{total} test superati."),
-            Self::En => format!("Auto-Grader: {passed}/{total} tests passed."),
-        }
-    }
-
     pub fn fmt_grader_load_error(self, err: &str) -> String {
         match self {
             Self::It => format!("Errore caricamento test suite: {err}"),
@@ -453,6 +462,90 @@ impl Lang {
             Self::It => format!("Errore salvataggio suite: {err}"),
             Self::En => format!("Failed to save test suite: {err}"),
         }
+    }
+
+    pub fn fmt_call_stack_header(self, count: usize) -> String {
+        match self {
+            Self::It => format!("Stack di chiamate ({count})"),
+            Self::En => {
+                if count == 1 {
+                    "Call Stack (1 frame)".into()
+                } else {
+                    format!("Call Stack ({count} frames)")
+                }
+            }
+        }
+    }
+
+    pub fn fmt_grader_case_weight(self, weight: f64) -> String {
+        let w = fmt_pts(weight);
+        match self {
+            Self::It => format!("[{w} pt]"),
+            Self::En => format!("[{w} pts]"),
+        }
+    }
+
+    pub fn fmt_grader_case_points(self, earned: f64, weight: f64) -> String {
+        let e = fmt_pts(earned);
+        let w = fmt_pts(weight);
+        match self {
+            Self::It => format!("[{e}/{w} pt]"),
+            Self::En => format!("[{e}/{w} pts]"),
+        }
+    }
+
+    pub fn fmt_grader_weighted_outcome(
+        self,
+        passed: usize,
+        total: usize,
+        earned: f64,
+        max: f64,
+        pct: f64,
+    ) -> String {
+        let e = fmt_pts(earned);
+        let m = fmt_pts(max);
+        match self {
+            Self::It => format!("Esito: {passed}/{total} test · {e}/{m} pt ({pct:.1}%)"),
+            Self::En => format!("Result: {passed}/{total} tests · {e}/{m} pts ({pct:.1}%)"),
+        }
+    }
+
+    pub fn fmt_grader_weighted_status(
+        self,
+        passed: usize,
+        total: usize,
+        earned: f64,
+        max: f64,
+        pct: f64,
+    ) -> String {
+        let e = fmt_pts(earned);
+        let m = fmt_pts(max);
+        match self {
+            Self::It => format!("Auto-Grader: {passed}/{total} test · {e}/{m} pt ({pct:.1}%)."),
+            Self::En => format!("Auto-Grader: {passed}/{total} tests · {e}/{m} pts ({pct:.1}%)."),
+        }
+    }
+
+    pub fn fmt_grader_class_html_saved(self, students: usize, fname: &str) -> String {
+        match self {
+            Self::It => format!("Report HTML classe ({students} studenti) salvato in: {fname}"),
+            Self::En => format!("Class HTML report ({students} students) saved to: {fname}"),
+        }
+    }
+
+    pub fn fmt_grader_class_html_error(self, err: &str) -> String {
+        match self {
+            Self::It => format!("Errore salvataggio report HTML classe: {err}"),
+            Self::En => format!("Failed to save class HTML report: {err}"),
+        }
+    }
+}
+
+fn fmt_pts(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-6 {
+        format!("{:.0}", v.round())
+    } else {
+        format!("{v:.2}")
     }
 }
 
@@ -501,6 +594,7 @@ pub struct Strings {
     pub status_stmt_copied: &'static str,
     pub status_stmt_deleted: &'static str,
     pub status_stmt_pasted: &'static str,
+    pub status_stmt_moved: &'static str,
     pub status_stmt_updated: &'static str,
     pub status_trace_run_first: &'static str,
     pub status_console_copied: &'static str,
@@ -521,9 +615,12 @@ pub struct Strings {
     pub filter_html_sheet: &'static str,
     pub filter_trace_csv: &'static str,
     pub filter_color_schemes: &'static str,
+    pub filter_images: &'static str,
     pub filter_test_suite: &'static str,
+    pub filter_html_report: &'static str,
     pub default_diagram_name: &'static str,
     pub default_suite_name: &'static str,
+    pub default_class_report_name: &'static str,
 
     // Top Menu Bar
     pub menu_file: &'static str,
@@ -572,6 +669,7 @@ pub struct Strings {
     pub menu_zoom_in: &'static str,
     pub menu_zoom_out: &'static str,
     pub menu_zoom_reset: &'static str,
+    pub menu_show_minimap: &'static str,
     pub menu_choose_theme: &'static str,
     pub menu_edit_theme: &'static str,
     pub menu_import_schemes: &'static str,
@@ -608,6 +706,7 @@ pub struct Strings {
     pub tb_funcs: &'static str,
     pub tb_zoom_in: &'static str,
     pub tb_zoom_out: &'static str,
+    pub tb_minimap: &'static str,
     pub tb_vars_console: &'static str,
     pub tb_code: &'static str,
     pub tb_turtle: &'static str,
@@ -624,6 +723,8 @@ pub struct Strings {
 
     pub vars_empty_hint: &'static str,
     pub vars_none_declared: &'static str,
+    pub call_stack_active_badge: &'static str,
+    pub call_stack_no_locals: &'static str,
 
     pub trace_title: &'static str,
     pub trace_export_csv: &'static str,
@@ -779,6 +880,9 @@ pub struct Strings {
     pub theme_col_page: &'static str,
     pub theme_col_line: &'static str,
     pub theme_col_term: &'static str,
+    pub theme_col_end_fill: &'static str,
+    pub theme_col_end_border: &'static str,
+    pub theme_col_end_text: &'static str,
     pub theme_col_declare: &'static str,
     pub theme_col_assign: &'static str,
     pub theme_col_input: &'static str,
@@ -787,6 +891,18 @@ pub struct Strings {
     pub theme_col_loop: &'static str,
     pub theme_col_call: &'static str,
     pub theme_col_exec: &'static str,
+    pub theme_bg_image_hdr: &'static str,
+    pub theme_bg_image_none: &'static str,
+    pub theme_bg_image_choose: &'static str,
+    pub theme_bg_image_opacity: &'static str,
+    pub theme_block_style_hdr: &'static str,
+    pub theme_block_kind_lbl: &'static str,
+    pub theme_gradient_enable: &'static str,
+    pub theme_gradient_angle: &'static str,
+    pub theme_gradient_stops: &'static str,
+    pub theme_gradient_add_stop: &'static str,
+    pub theme_block_opacity: &'static str,
+    pub theme_reset_block_style: &'static str,
     pub theme_reset_classic: &'static str,
 
     // Program Info, Help, About, MCP, Updates
@@ -843,6 +959,16 @@ pub struct Strings {
     pub grader_name_hint: &'static str,
     pub grader_inputs_hint: &'static str,
     pub grader_expected_hint: &'static str,
+    pub grader_weight_lbl: &'static str,
+    pub grader_tol_lbl: &'static str,
+    pub grader_tol_hint: &'static str,
+    pub grader_exact_lbl: &'static str,
+    pub grader_exact_hint: &'static str,
+    pub grader_pattern_lbl: &'static str,
+    pub grader_pattern_hint: &'static str,
+    pub grader_options_btn: &'static str,
+    pub grader_export_class_html: &'static str,
+    pub grader_export_class_html_tip: &'static str,
     pub grader_run_all: &'static str,
     pub grader_cli_tip: &'static str,
 
@@ -898,6 +1024,7 @@ pub const IT: Strings = Strings {
     status_stmt_copied: "Istruzione copiata negli appunti.",
     status_stmt_deleted: "Istruzione eliminata.",
     status_stmt_pasted: "Istruzione incollata.",
+    status_stmt_moved: "Istruzione spostata.",
     status_stmt_updated: "Proprietà istruzione aggiornate.",
     status_trace_run_first: "Esegui prima il diagramma per generare la Tabella di Traccia.",
     status_console_copied: "Contenuto della console copiato.",
@@ -917,9 +1044,12 @@ pub const IT: Strings = Strings {
     filter_html_sheet: "Scheda stampabile HTML (PDF / PNG)",
     filter_trace_csv: "Tabella di Traccia CSV",
     filter_color_schemes: "Schemi colori Flowgorithm",
+    filter_images: "Immagini (PNG, JPG, WEBP)",
     filter_test_suite: "Test Suite FlowgoCraft (.fctest.json)",
+    filter_html_report: "Report HTML classe (.html)",
     default_diagram_name: "diagramma.fprg",
     default_suite_name: "verifica.fctest.json",
+    default_class_report_name: "report_classe.html",
 
     menu_file: "File",
     menu_new: "Nuovo (Ctrl+N)",
@@ -967,6 +1097,7 @@ pub const IT: Strings = Strings {
     menu_zoom_in: "Aumenta ingrandimento (Ctrl++)",
     menu_zoom_out: "Diminuisci ingrandimento (Ctrl+-)",
     menu_zoom_reset: "Reimposta zoom (100%)",
+    menu_show_minimap: "Mostra minimappa",
     menu_choose_theme: "Scegli combinazione di colori… (127+ temi)",
     menu_edit_theme: "Modifica schema colori corrente…",
     menu_import_schemes: "Importa schemi (.zip / .fclr)…",
@@ -1002,6 +1133,7 @@ pub const IT: Strings = Strings {
     tb_funcs: "Gestione funzioni utente",
     tb_zoom_in: "Aumenta ingrandimento",
     tb_zoom_out: "Diminuisci ingrandimento",
+    tb_minimap: "Mostra / nascondi minimappa",
     tb_vars_console: "Finestra Variabili + Console",
     tb_code: "Finestra Codifica Sorgente",
     tb_turtle: "Finestra Grafica Tartaruga",
@@ -1018,6 +1150,8 @@ pub const IT: Strings = Strings {
     vars_empty_hint:
         "Avvia l'esecuzione (Esegui o Passo F10) per osservare le variabili in memoria.",
     vars_none_declared: "Nessuna variabile dichiarata.",
+    call_stack_active_badge: "ATTIVO",
+    call_stack_no_locals: "(nessuna locale)",
 
     trace_title: "Tabella di Traccia",
     trace_export_csv: "Esporta CSV…",
@@ -1179,7 +1313,10 @@ pub const IT: Strings = Strings {
     theme_editor_title: "Modifica schema colori",
     theme_col_page: "Sfondo pagina",
     theme_col_line: "Linee / Frecce",
-    theme_col_term: "Terminatori (Inizio/Fine)",
+    theme_col_term: "Terminatore Inizio (Main)",
+    theme_col_end_fill: "Terminatore Fine (End)",
+    theme_col_end_border: "Bordo Fine",
+    theme_col_end_text: "Testo Fine",
     theme_col_declare: "Dichiarazione",
     theme_col_assign: "Assegnazione",
     theme_col_input: "Lettura (Input)",
@@ -1188,6 +1325,18 @@ pub const IT: Strings = Strings {
     theme_col_loop: "Cicli (Mentre/Per/Fai)",
     theme_col_call: "Chiamata / Tartaruga",
     theme_col_exec: "Blocco in esecuzione",
+    theme_bg_image_hdr: "Immagine di sfondo (.fclr)",
+    theme_bg_image_none: "(Nessuna immagine)",
+    theme_bg_image_choose: "Scegli immagine…",
+    theme_bg_image_opacity: "Opacità sfondo:",
+    theme_block_style_hdr: "Stile avanzato per blocco",
+    theme_block_kind_lbl: "Blocco:",
+    theme_gradient_enable: "Attiva sfumatura (gradient)",
+    theme_gradient_angle: "Angolo:",
+    theme_gradient_stops: "Colori extra:",
+    theme_gradient_add_stop: "＋ Stop",
+    theme_block_opacity: "Opacità blocco:",
+    theme_reset_block_style: "Ripristina stile blocco",
     theme_reset_classic: "Ripristina Pastel (Classico)",
 
     info_title: "Informazioni programma",
@@ -1246,9 +1395,20 @@ pub const IT: Strings = Strings {
     grader_name_hint: "Nome test",
     grader_inputs_hint: "Input (es. 5, 10)",
     grader_expected_hint: "Output atteso (es. 15)",
+    grader_weight_lbl: "Peso:",
+    grader_tol_lbl: "Tolleranza:",
+    grader_tol_hint: "es. 0.01",
+    grader_exact_lbl: "Esatto:",
+    grader_exact_hint: "Output esatto opzionale (\\n per a capo)",
+    grader_pattern_lbl: "Pattern:",
+    grader_pattern_hint: "Pattern glob/regex opzionale (es. *15*)",
+    grader_options_btn: "Opzioni",
+    grader_export_class_html: "Report HTML classe…",
+    grader_export_class_html_tip:
+        "Seleziona più file .fprg / .cpp degli studenti ed esporta un report HTML stampabile",
     grader_run_all: "▶ Esegui tutti i test",
     grader_cli_tip:
-        "Per valutare tutta la classe da terminale: flowgocraft --grade suite.fctest.json consegne/*.fprg --csv voti.csv",
+        "CLI classe: flowgocraft --grade suite.fctest.json consegne/*.fprg --csv voti.csv --html report.html",
 
     html_lang_attr: "it",
     html_print_btn: "Stampa / Salva PDF",
@@ -1301,6 +1461,7 @@ pub const EN: Strings = Strings {
     status_stmt_copied: "Statement copied to clipboard.",
     status_stmt_deleted: "Statement deleted.",
     status_stmt_pasted: "Statement pasted.",
+    status_stmt_moved: "Statement moved.",
     status_stmt_updated: "Statement properties updated.",
     status_trace_run_first: "Run the flowchart first to generate the Trace Table.",
     status_console_copied: "Console output copied to clipboard.",
@@ -1320,9 +1481,12 @@ pub const EN: Strings = Strings {
     filter_html_sheet: "Printable HTML Sheet (PDF / PNG)",
     filter_trace_csv: "Trace Table CSV",
     filter_color_schemes: "Flowgorithm Color Schemes",
+    filter_images: "Images (PNG, JPG, WEBP)",
     filter_test_suite: "FlowgoCraft Test Suite (.fctest.json)",
+    filter_html_report: "HTML Class Report (.html)",
     default_diagram_name: "flowchart.fprg",
     default_suite_name: "exam.fctest.json",
+    default_class_report_name: "class_report.html",
 
     menu_file: "File",
     menu_new: "New (Ctrl+N)",
@@ -1370,6 +1534,7 @@ pub const EN: Strings = Strings {
     menu_zoom_in: "Zoom In (Ctrl++)",
     menu_zoom_out: "Zoom Out (Ctrl+-)",
     menu_zoom_reset: "Reset Zoom (100%)",
+    menu_show_minimap: "Show Minimap",
     menu_choose_theme: "Choose Color Scheme… (127+ themes)",
     menu_edit_theme: "Edit Current Color Scheme…",
     menu_import_schemes: "Import Schemes (.zip / .fclr)…",
@@ -1405,6 +1570,7 @@ pub const EN: Strings = Strings {
     tb_funcs: "Manage user functions",
     tb_zoom_in: "Zoom in",
     tb_zoom_out: "Zoom out",
+    tb_minimap: "Toggle minimap overlay",
     tb_vars_console: "Variables + Console panel",
     tb_code: "Source Code panel",
     tb_turtle: "Turtle Graphics panel",
@@ -1420,6 +1586,8 @@ pub const EN: Strings = Strings {
 
     vars_empty_hint: "Start execution (Run or Step F10) to inspect variables in memory.",
     vars_none_declared: "No variables declared.",
+    call_stack_active_badge: "ACTIVE",
+    call_stack_no_locals: "(no locals)",
 
     trace_title: "Trace Table",
     trace_export_csv: "Export CSV…",
@@ -1576,7 +1744,10 @@ pub const EN: Strings = Strings {
     theme_editor_title: "Edit Color Scheme",
     theme_col_page: "Page Background",
     theme_col_line: "Lines / Arrows",
-    theme_col_term: "Terminators (Main/End)",
+    theme_col_term: "Start Terminator (Main)",
+    theme_col_end_fill: "End Terminator (End)",
+    theme_col_end_border: "End Border",
+    theme_col_end_text: "End Text",
     theme_col_declare: "Declare",
     theme_col_assign: "Assign",
     theme_col_input: "Input",
@@ -1585,6 +1756,18 @@ pub const EN: Strings = Strings {
     theme_col_loop: "Loops (While/For/Do)",
     theme_col_call: "Call / Turtle",
     theme_col_exec: "Executing Block",
+    theme_bg_image_hdr: "Background Image (.fclr)",
+    theme_bg_image_none: "(No image)",
+    theme_bg_image_choose: "Choose image…",
+    theme_bg_image_opacity: "Background opacity:",
+    theme_block_style_hdr: "Extended Per-Block Style",
+    theme_block_kind_lbl: "Block:",
+    theme_gradient_enable: "Enable gradient",
+    theme_gradient_angle: "Angle:",
+    theme_gradient_stops: "Extra stops:",
+    theme_gradient_add_stop: "＋ Stop",
+    theme_block_opacity: "Block opacity:",
+    theme_reset_block_style: "Reset block style",
     theme_reset_classic: "Reset to Pastel (Classic)",
 
     info_title: "Program Properties",
@@ -1642,9 +1825,20 @@ pub const EN: Strings = Strings {
     grader_name_hint: "Test name",
     grader_inputs_hint: "Inputs (e.g. 5, 10)",
     grader_expected_hint: "Expected output (e.g. 15)",
+    grader_weight_lbl: "Weight:",
+    grader_tol_lbl: "Tolerance:",
+    grader_tol_hint: "e.g. 0.01",
+    grader_exact_lbl: "Exact:",
+    grader_exact_hint: "Optional exact output (\\n for newline)",
+    grader_pattern_lbl: "Pattern:",
+    grader_pattern_hint: "Optional glob/pattern (e.g. *15*)",
+    grader_options_btn: "Options",
+    grader_export_class_html: "Export Class HTML Report…",
+    grader_export_class_html_tip:
+        "Pick multiple student .fprg / .cpp files and export a printable HTML class report",
     grader_run_all: "▶ Run all tests",
     grader_cli_tip:
-        "To grade a whole class from CLI: flowgocraft --grade suite.fctest.json submissions/*.fprg --csv grades.csv",
+        "Class CLI: flowgocraft --grade suite.fctest.json submissions/*.fprg --csv grades.csv --html report.html",
 
     html_lang_attr: "en",
     html_print_btn: "Print / Save PDF",
@@ -1692,5 +1886,17 @@ mod tests {
         assert_eq!(Lang::It.fmt_theme_count(5, 129, true), "5 / 129 schemi");
         assert_eq!(Lang::En.fmt_theme_count(5, 129, true), "5 / 129 schemes");
         assert_eq!(Lang::En.fmt_theme_count(129, 129, false), "129 schemes");
+        assert_eq!(Lang::from_ui_lang(UiLang::En), Lang::En);
+        assert_eq!(Lang::from_ui_lang(UiLang::It), Lang::It);
+        assert_eq!(Lang::En.to_ui_lang(), UiLang::En);
+        assert_eq!(Lang::It.to_ui_lang(), UiLang::It);
+        assert_eq!(Lang::En.fmt_call_stack_header(1), "Call Stack (1 frame)");
+        assert_eq!(Lang::En.fmt_call_stack_header(3), "Call Stack (3 frames)");
+        assert!(Lang::It.fmt_call_stack_header(2).contains("2"));
+        assert!(Lang::En
+            .fmt_grader_weighted_outcome(2, 3, 4.5, 6.0, 75.0)
+            .contains("4.50/6 pts (75.0%)"));
+        assert_eq!(Lang::En.block_style_label(BlockStyleKind::End), "End");
+        assert_eq!(Lang::It.block_style_label(BlockStyleKind::End), "Fine");
     }
 }

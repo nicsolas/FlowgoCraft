@@ -11,9 +11,79 @@ mod ui;
 mod updater;
 
 use crate::eval::{Interpreter, StepResult};
-use crate::model::{read_text_lossy, Program};
+use crate::model::{read_text_lossy, Program, VarType};
+use crate::settings::{AppSettings, UiLang};
 use std::io::{self, Write};
 use std::path::Path;
+
+fn var_type_label(vt: VarType, lang: UiLang) -> &'static str {
+    match lang {
+        UiLang::It => vt.label_it(),
+        UiLang::En => vt.fprg_name(),
+    }
+}
+
+fn parse_explicit_lang(val: &str) -> Option<UiLang> {
+    let lower = val.trim().to_ascii_lowercase();
+    if lower == "en" || lower.starts_with("en-") || lower.starts_with("en_") || lower == "english" {
+        Some(UiLang::En)
+    } else if lower == "it"
+        || lower.starts_with("it-")
+        || lower.starts_with("it_")
+        || lower == "italian"
+        || lower == "italiano"
+    {
+        Some(UiLang::It)
+    } else {
+        None
+    }
+}
+
+fn extract_lang_flag(raw_args: &[String]) -> Result<(Option<UiLang>, Vec<String>), String> {
+    let mut lang_override: Option<UiLang> = None;
+    let mut clean = Vec::with_capacity(raw_args.len());
+    if let Some(first) = raw_args.first() {
+        clean.push(first.clone());
+    }
+    let mut i = 1usize;
+    while i < raw_args.len() {
+        let arg = &raw_args[i];
+        if arg == "--lang" {
+            let Some(val) = raw_args.get(i + 1) else {
+                return Err("Missing value after --lang (expected 'it' or 'en').".into());
+            };
+            let Some(parsed) = parse_explicit_lang(val) else {
+                return Err(format!(
+                    "Unsupported language '{val}' for --lang (expected 'it' or 'en')."
+                ));
+            };
+            lang_override = Some(parsed);
+            i += 2;
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--lang=") {
+            let Some(parsed) = parse_explicit_lang(val) else {
+                return Err(format!(
+                    "Unsupported language '{val}' for --lang (expected 'it' or 'en')."
+                ));
+            };
+            lang_override = Some(parsed);
+            i += 1;
+            continue;
+        }
+        clean.push(arg.clone());
+        i += 1;
+    }
+    Ok((lang_override, clean))
+}
+
+fn fmt_points(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-6 {
+        format!("{:.0}", v.round())
+    } else {
+        format!("{v:.2}")
+    }
+}
 
 fn load_program_from_file(path: &Path) -> Result<Program, String> {
     let text = read_text_lossy(path)?;
@@ -34,7 +104,7 @@ fn load_program_from_file(path: &Path) -> Result<Program, String> {
     }
 }
 
-fn run_cli_file(path: &str) -> Result<(), String> {
+fn run_cli_file(path: &str, lang: UiLang) -> Result<(), String> {
     let program = load_program_from_file(Path::new(path))?;
     let mut interp = Interpreter::start(&program);
     let mut printed = 0usize;
@@ -52,13 +122,18 @@ fn run_cli_file(path: &str) -> Result<(), String> {
                     printed += 1;
                 }
                 if let Some(req) = &interp.pending_input {
-                    print!("Inserisci {} ({}): ", req.var_name, req.var_type.label_it());
+                    let ty = var_type_label(req.var_type, lang);
+                    match lang {
+                        UiLang::It => print!("Inserisci {} ({ty}): ", req.var_name),
+                        UiLang::En => print!("Enter {} ({ty}): ", req.var_name),
+                    }
                     io::stdout().flush().map_err(|e| e.to_string())?;
                 }
                 let mut line = String::new();
-                io::stdin()
-                    .read_line(&mut line)
-                    .map_err(|e| format!("Errore lettura input: {e}"))?;
+                io::stdin().read_line(&mut line).map_err(|e| match lang {
+                    UiLang::It => format!("Errore lettura input: {e}"),
+                    UiLang::En => format!("Failed to read input: {e}"),
+                })?;
                 interp.submit_input(line.trim())?;
                 printed = interp.console.len();
             }
@@ -75,16 +150,17 @@ fn run_cli_file(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn run_grade_cli(args: &[String]) -> Result<(), String> {
+fn run_grade_cli(args: &[String], lang: UiLang) -> Result<(), String> {
     let Some(suite_path) = args.get(2) else {
-        return Err(
-            "Uso: flowgocraft --grade <suite.fctest.json> <file1.fprg> [file2 ...] [--csv report.csv]"
-                .into(),
-        );
+        return Err(match lang {
+            UiLang::It => "Uso: flowgocraft --grade <suite.fctest.json> <file1.fprg> [file2 ...] [--csv report.csv] [--html report.html]".into(),
+            UiLang::En => "Usage: flowgocraft --grade <suite.fctest.json> <file1.fprg> [file2 ...] [--csv report.csv] [--html report.html]".into(),
+        });
     };
     let suite_text = read_text_lossy(Path::new(suite_path))?;
     let suite = grader::TestSuite::from_json(&suite_text)?;
     let mut csv_out: Option<String> = None;
+    let mut html_out: Option<String> = None;
     let mut files: Vec<String> = Vec::new();
     let mut i = 3usize;
     while i < args.len() {
@@ -94,18 +170,51 @@ fn run_grade_cli(args: &[String]) -> Result<(), String> {
                 i += 2;
                 continue;
             } else {
-                return Err("Manca il percorso del file dopo --csv.".into());
+                return Err(match lang {
+                    UiLang::It => "Manca il percorso del file dopo --csv.".into(),
+                    UiLang::En => "Missing file path after --csv.".into(),
+                });
+            }
+        }
+        if args[i] == "--html" {
+            if let Some(p) = args.get(i + 1) {
+                html_out = Some(p.clone());
+                i += 2;
+                continue;
+            } else {
+                return Err(match lang {
+                    UiLang::It => "Manca il percorso del file dopo --html.".into(),
+                    UiLang::En => "Missing file path after --html.".into(),
+                });
             }
         }
         files.push(args[i].clone());
         i += 1;
     }
     if files.is_empty() {
-        return Err("Specifica almeno un file .fprg / .cpp da valutare.".into());
+        return Err(match lang {
+            UiLang::It => "Specifica almeno un file .fprg / .cpp da valutare.".into(),
+            UiLang::En => "Specify at least one .fprg / .cpp file to grade.".into(),
+        });
     }
 
-    println!("=== Auto-Grader: {} ({} test) ===", suite.title, suite.cases.len());
-    let mut rows = Vec::new();
+    let max_pts = suite.max_points();
+    match lang {
+        UiLang::It => println!(
+            "=== Auto-Grader: {} ({} test · {} pt) ===",
+            suite.title,
+            suite.cases.len(),
+            fmt_points(max_pts)
+        ),
+        UiLang::En => println!(
+            "=== Auto-Grader: {} ({} tests · {} pts) ===",
+            suite.title,
+            suite.cases.len(),
+            fmt_points(max_pts)
+        ),
+    }
+
+    let mut weighted_rows: Vec<grader::WeightedStudentGradeRow> = Vec::new();
     let mut all_passed = true;
     for f in &files {
         match load_program_from_file(Path::new(f)) {
@@ -116,36 +225,73 @@ fn run_grade_cli(args: &[String]) -> Result<(), String> {
                     all_passed = false;
                 }
                 let badge = if ok { "OK  " } else { "FAIL" };
-                println!("{badge} [{:>2}/{:<2}] {f}", rep.passed, rep.total);
+                let pts_lbl = match lang {
+                    UiLang::It => "pt",
+                    UiLang::En => "pts",
+                };
+                println!(
+                    "{badge} [{:>2}/{:<2}]  {}/{} {pts_lbl} ({:>5.1}%)  {f}",
+                    rep.passed,
+                    rep.total,
+                    fmt_points(rep.earned_points),
+                    fmt_points(rep.max_points),
+                    rep.score_percent()
+                );
                 for c in &rep.results {
                     if !c.passed {
-                        println!("       ✗ {}: {}", c.name, c.reason);
+                        println!(
+                            "       ✗ {} [0/{} {pts_lbl}]: {}",
+                            c.name,
+                            fmt_points(c.weight),
+                            c.reason
+                        );
                     }
                 }
-                rows.push(grader::StudentGradeRow {
-                    file: f.clone(),
-                    passed: rep.passed,
-                    total: rep.total,
-                    error: None,
-                });
+                weighted_rows.push(grader::WeightedStudentGradeRow::from_report(
+                    f.clone(),
+                    &rep,
+                ));
             }
             Err(e) => {
                 all_passed = false;
-                println!("ERR  [ 0/{:<2}] {f}: {e}", suite.cases.len());
-                rows.push(grader::StudentGradeRow {
-                    file: f.clone(),
-                    passed: 0,
-                    total: suite.cases.len(),
-                    error: Some(e),
-                });
+                let pts_lbl = match lang {
+                    UiLang::It => "pt",
+                    UiLang::En => "pts",
+                };
+                println!(
+                    "ERR  [ 0/{:<2}]  0/{} {pts_lbl} (  0.0%)  {f}: {e}",
+                    suite.cases.len(),
+                    fmt_points(max_pts)
+                );
+                weighted_rows.push(grader::WeightedStudentGradeRow::from_error(
+                    f.clone(),
+                    &suite,
+                    e,
+                ));
             }
         }
     }
     if let Some(csv_path) = csv_out {
-        let csv = grader::class_report_to_csv(&rows);
-        std::fs::write(&csv_path, csv)
-            .map_err(|e| format!("Impossibile salvare il report CSV '{csv_path}': {e}"))?;
-        println!("Report CSV salvato in: {csv_path}");
+        let csv = grader::weighted_class_report_to_csv(&weighted_rows);
+        std::fs::write(&csv_path, csv).map_err(|e| match lang {
+            UiLang::It => format!("Impossibile salvare il report CSV '{csv_path}': {e}"),
+            UiLang::En => format!("Unable to save CSV report '{csv_path}': {e}"),
+        })?;
+        match lang {
+            UiLang::It => println!("Report CSV salvato in: {csv_path}"),
+            UiLang::En => println!("CSV report saved to: {csv_path}"),
+        }
+    }
+    if let Some(html_path) = html_out {
+        let html = grader::export_weighted_class_html_report(&suite, &weighted_rows);
+        std::fs::write(&html_path, html).map_err(|e| match lang {
+            UiLang::It => format!("Impossibile salvare il report HTML '{html_path}': {e}"),
+            UiLang::En => format!("Unable to save HTML report '{html_path}': {e}"),
+        })?;
+        match lang {
+            UiLang::It => println!("Report HTML salvato in: {html_path}"),
+            UiLang::En => println!("HTML report saved to: {html_path}"),
+        }
     }
     if !all_passed {
         std::process::exit(1);
@@ -153,47 +299,87 @@ fn run_grade_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn print_usage() {
-    println!(
-        "FlowgoCraft v{}\n\
-         \n\
-         Uso:\n\
-         \x20 flowgocraft [file.fprg|file.cpp|file.flow]     Avvia l'editor grafico\n\
-         \x20 flowgocraft --exam [file.fprg]                 Avvia in Modalità Verifica (blocca Codifica, C++, AI/MCP)\n\
-         \x20 flowgocraft --cli <file>                       Esegue il diagramma da terminale\n\
-         \x20 flowgocraft --check <file1> [file2 ...]        Valida in batch file .fprg / .cpp\n\
-         \x20 flowgocraft --grade <suite.json> <file...>     Corregge automaticamente una o più consegne (--csv opzionale)\n\
-         \x20 flowgocraft --mcp                              Avvia il server MCP su stdio\n\
-         \x20 flowgocraft --version                          Mostra la versione corrente\n\
-         \x20 flowgocraft --help                             Mostra questo messaggio",
-        updater::CURRENT_VERSION
-    );
+fn print_usage(lang: UiLang) {
+    match lang {
+        UiLang::It => println!(
+            "FlowgoCraft v{}\n\
+             \n\
+             Uso:\n\
+             \x20 flowgocraft [file.fprg|file.cpp|file.flow]     Avvia l'editor grafico\n\
+             \x20 flowgocraft --exam [file.fprg]                 Avvia in Modalità Verifica (blocca Codifica, C++, AI/MCP)\n\
+             \x20 flowgocraft --cli <file>                       Esegue il diagramma da terminale\n\
+             \x20 flowgocraft --check <file1> [file2 ...]        Valida in batch file .fprg / .cpp\n\
+             \x20 flowgocraft --grade <suite.json> <file...>     Valuta consegne (--csv report.csv, --html report.html)\n\
+             \x20 flowgocraft --mcp                              Avvia il server MCP su stdio\n\
+             \x20 flowgocraft --lang <it|en> ...                 Imposta lingua interfaccia / CLI (Italiano o English)\n\
+             \x20 flowgocraft --version                          Mostra la versione corrente\n\
+             \x20 flowgocraft --help                             Mostra questo messaggio",
+            updater::CURRENT_VERSION
+        ),
+        UiLang::En => println!(
+            "FlowgoCraft v{}\n\
+             \n\
+             Usage:\n\
+             \x20 flowgocraft [file.fprg|file.cpp|file.flow]     Launch the graphical editor\n\
+             \x20 flowgocraft --exam [file.fprg]                 Launch in Exam Mode (locks Code, C++, AI/MCP)\n\
+             \x20 flowgocraft --cli <file>                       Execute a flowchart in the terminal\n\
+             \x20 flowgocraft --check <file1> [file2 ...]        Batch-validate .fprg / .cpp files\n\
+             \x20 flowgocraft --grade <suite.json> <file...>     Auto-grade submissions (--csv report.csv, --html report.html)\n\
+             \x20 flowgocraft --mcp                              Start the stdio MCP server\n\
+             \x20 flowgocraft --lang <it|en> ...                 Set UI / CLI language (Italian or English)\n\
+             \x20 flowgocraft --version                          Show current version\n\
+             \x20 flowgocraft --help                             Show this help message",
+            updater::CURRENT_VERSION
+        ),
+    }
 }
 
 fn main() {
     updater::cleanup_old_binary();
-    let args: Vec<String> = std::env::args().collect();
+    let raw_args: Vec<String> = std::env::args().collect();
+    let (lang_override, args) = match extract_lang_flag(&raw_args) {
+        Ok(res) => res,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
+    };
+    let cli_lang = lang_override.unwrap_or_else(AppSettings::load_language);
+
     match args.get(1).map(String::as_str) {
         Some("--help" | "-h") => {
-            print_usage();
+            print_usage(cli_lang);
         }
         Some("--version" | "-V") => {
             println!("flowgocraft {}", updater::CURRENT_VERSION);
         }
         Some("--mcp") => {
             if let Err(e) = mcp::run_stdio_server() {
-                eprintln!("Errore server MCP: {e}");
+                match cli_lang {
+                    UiLang::It => eprintln!("Errore server MCP: {e}"),
+                    UiLang::En => eprintln!("MCP server error: {e}"),
+                }
                 std::process::exit(1);
             }
         }
         Some("--cli") => {
             if let Some(path) = args.get(2) {
-                if let Err(e) = run_cli_file(path) {
-                    eprintln!("Errore: {e}");
+                if let Err(e) = run_cli_file(path, cli_lang) {
+                    match cli_lang {
+                        UiLang::It => eprintln!("Errore: {e}"),
+                        UiLang::En => eprintln!("Error: {e}"),
+                    }
                     std::process::exit(1);
                 }
             } else {
-                eprintln!("Uso: flowgocraft --cli <file.fprg|file.cpp|file.flow>");
+                match cli_lang {
+                    UiLang::It => {
+                        eprintln!("Uso: flowgocraft --cli <file.fprg|file.cpp|file.flow>")
+                    }
+                    UiLang::En => {
+                        eprintln!("Usage: flowgocraft --cli <file.fprg|file.cpp|file.flow>")
+                    }
+                }
                 std::process::exit(1);
             }
         }
@@ -215,14 +401,20 @@ fn main() {
                     }
                 }
             }
-            println!("Totale: {ok} OK, {fail} errori");
+            match cli_lang {
+                UiLang::It => println!("Totale: {ok} OK, {fail} errori"),
+                UiLang::En => println!("Total: {ok} OK, {fail} errors"),
+            }
             if fail > 0 {
                 std::process::exit(1);
             }
         }
         Some("--grade") => {
-            if let Err(e) = run_grade_cli(&args) {
-                eprintln!("Errore: {e}");
+            if let Err(e) = run_grade_cli(&args, cli_lang) {
+                match cli_lang {
+                    UiLang::It => eprintln!("Errore: {e}"),
+                    UiLang::En => eprintln!("Error: {e}"),
+                }
                 std::process::exit(1);
             }
         }
@@ -233,8 +425,11 @@ fn main() {
                 .skip(1)
                 .find(|a| !a.starts_with('-'))
                 .map(|s| normalize_cli_path(s));
-            if let Err(error) = ui::run(initial_file, exam_mode) {
-                eprintln!("Impossibile avviare l'editor grafico: {error}");
+            if let Err(error) = ui::run_with_lang(initial_file, exam_mode, lang_override) {
+                match cli_lang {
+                    UiLang::It => eprintln!("Impossibile avviare l'editor grafico: {error}"),
+                    UiLang::En => eprintln!("Unable to start graphical editor: {error}"),
+                }
             }
         }
     }
@@ -268,4 +463,49 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_lang_flag_variants() {
+        let args: Vec<String> = ["flowgocraft", "--lang", "en", "--help"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let (lang, clean) = extract_lang_flag(&args).unwrap();
+        assert_eq!(lang, Some(UiLang::En));
+        assert_eq!(clean, vec!["flowgocraft", "--help"]);
+
+        let args2: Vec<String> = [
+            "flowgocraft",
+            "--grade",
+            "suite.json",
+            "--lang=it",
+            "a.fprg",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let (lang2, clean2) = extract_lang_flag(&args2).unwrap();
+        assert_eq!(lang2, Some(UiLang::It));
+        assert_eq!(
+            clean2,
+            vec!["flowgocraft", "--grade", "suite.json", "a.fprg"]
+        );
+
+        let bad: Vec<String> = ["flowgocraft", "--lang", "xx"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert!(extract_lang_flag(&bad).is_err());
+
+        let missing: Vec<String> = ["flowgocraft", "--lang"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert!(extract_lang_flag(&missing).is_err());
+    }
 }

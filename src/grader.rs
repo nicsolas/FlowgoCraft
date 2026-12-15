@@ -1072,6 +1072,7 @@ pub fn matches_pattern(text: &str, pattern: &str) -> bool {
 }
 
 /// Esporta i risultati di una classe intera in CSV (pronto per Excel / Registro Elettronico).
+#[allow(dead_code)]
 pub fn class_report_to_csv(rows: &[StudentGradeRow]) -> String {
     let csv_cell = |s: &str| -> String {
         if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains(';') {

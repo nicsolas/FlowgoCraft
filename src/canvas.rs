@@ -245,7 +245,7 @@ pub fn flowchart_content_size(func: &Function, zoom: f32) -> Vec2 {
 }
 
 /// Disegna l'intero diagramma strutturato di una funzione e restituisce eventuali azioni utente.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub fn render_flowchart(
     ui: &mut egui::Ui,
     func: &Function,

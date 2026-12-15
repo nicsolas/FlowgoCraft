@@ -131,6 +131,114 @@ impl FlowApp {
                     return;
                 };
 
+                // Sezione collassabile Call Stack (dal Main fino al frame ricorsivo/attivo)
+                let stack_snapshot = interp.call_stack_snapshot();
+                if !stack_snapshot.is_empty() {
+                    let top_depth = stack_snapshot.len().saturating_sub(1);
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new(lang.fmt_call_stack_header(stack_snapshot.len()))
+                            .strong()
+                            .color(self.palette.page_text),
+                    )
+                    .id_salt("fg_call_stack_section")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for snap in &stack_snapshot {
+                            let is_active = snap.depth == top_depth;
+                            let indent = (snap.depth.min(6) as f32) * 10.0;
+                            let bg = if is_active {
+                                Color32::from_rgb(220, 236, 255)
+                            } else {
+                                Color32::from_rgb(242, 245, 250)
+                            };
+                            let border = if is_active {
+                                Color32::from_rgb(55, 115, 195)
+                            } else {
+                                Color32::from_rgb(175, 185, 200)
+                            };
+                            let fname = if snap.function_name.eq_ignore_ascii_case("Main") {
+                                t.main_full.to_string()
+                            } else {
+                                snap.function_name.clone()
+                            };
+                            ui.horizontal(|ui| {
+                                if indent > 0.0 {
+                                    ui.add_space(indent);
+                                }
+                                egui::Frame::new()
+                                    .fill(bg)
+                                    .stroke(Stroke::new(
+                                        if is_active { 1.3_f32 } else { 0.9_f32 },
+                                        border,
+                                    ))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(7, 4))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            let prefix = if snap.depth == 0 { "" } else { "↳ " };
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{prefix}#{} {fname}",
+                                                    snap.depth
+                                                ))
+                                                .small()
+                                                .strong()
+                                                .color(Color32::BLACK),
+                                            );
+                                            if is_active {
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        egui::Frame::new()
+                                                            .fill(Color32::from_rgb(45, 115, 200))
+                                                            .corner_radius(3.0)
+                                                            .inner_margin(egui::Margin::symmetric(
+                                                                5, 1,
+                                                            ))
+                                                            .show(ui, |ui| {
+                                                                ui.label(
+                                                                    egui::RichText::new(
+                                                                        t.call_stack_active_badge,
+                                                                    )
+                                                                    .size(10.0)
+                                                                    .strong()
+                                                                    .color(Color32::WHITE),
+                                                                );
+                                                            });
+                                                    },
+                                                );
+                                            }
+                                        });
+                                        if snap.locals.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(t.call_stack_no_locals)
+                                                    .small()
+                                                    .color(Color32::DARK_GRAY),
+                                            );
+                                        } else {
+                                            for (name, ty_lbl, val) in &snap.locals {
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{name} ({ty_lbl}) = {val}"
+                                                    ))
+                                                    .small()
+                                                    .monospace()
+                                                    .color(Color32::from_rgb(25, 35, 50)),
+                                                );
+                                            }
+                                        }
+                                    });
+                            });
+                            ui.add_space(3.0);
+                        }
+                    });
+                    ui.separator();
+                    ui.add_space(4.0);
+                }
+
                 for frame in interp.call_stack.iter().rev() {
                     let fname = if frame.func_name.eq_ignore_ascii_case("Main") {
                         t.main_full.to_string()

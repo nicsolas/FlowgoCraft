@@ -6,7 +6,9 @@ mod panels;
 mod theme_ui;
 mod toolbar;
 
-use crate::canvas::{render_flowchart, CanvasAction};
+use crate::canvas::{
+    apply_block_move, draw_minimap, render_flowchart_interactive, CanvasAction, CanvasDragState,
+};
 use crate::codegen::CodeLang;
 use crate::cpp_import::import_cpp;
 use crate::eval::{Interpreter, StepResult};
@@ -14,12 +16,12 @@ use crate::grader::{SuiteReport, TestSuite};
 use crate::model::{
     read_text_lossy, InsertLocation, Parameter, Program, Statement, StmtKind, VarType,
 };
-use crate::settings::{AppSettings, CustomPaletteColors};
-use crate::theme::{load_all_palettes, Palette};
+use crate::settings::{AppSettings, CustomPaletteColors, UiLang};
+use crate::theme::{load_all_palettes, BlockStyleKind, Palette};
 use crate::ui::i18n::Lang;
 use crate::ui::theme_ui::ThemeBrightnessFilter;
 use crate::updater::{self, ReleaseInfo, CURRENT_VERSION};
-use eframe::egui::{self, Pos2, Vec2};
+use eframe::egui::{self, Pos2, Rect, Vec2};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -106,13 +108,23 @@ fn window_title(lang: Lang, exam_mode: bool) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn run(initial_file: Option<PathBuf>, exam_mode: bool) -> eframe::Result<()> {
+    run_with_lang(initial_file, exam_mode, None)
+}
+
+pub fn run_with_lang(
+    initial_file: Option<PathBuf>,
+    exam_mode: bool,
+    lang_override: Option<UiLang>,
+) -> eframe::Result<()> {
     let icon = egui::IconData {
         rgba: APP_ICON_RGBA.to_vec(),
         width: 64,
         height: 64,
     };
-    let title = window_title(Lang::default(), exam_mode);
+    let initial_lang = Lang::from_ui_lang(lang_override.unwrap_or_else(AppSettings::load_language));
+    let title = window_title(initial_lang, exam_mode);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
@@ -125,7 +137,14 @@ pub fn run(initial_file: Option<PathBuf>, exam_mode: bool) -> eframe::Result<()>
     eframe::run_native(
         "FlowgoCraft",
         options,
-        Box::new(move |cc| Ok(Box::new(FlowApp::new(cc, initial_file, exam_mode)))),
+        Box::new(move |cc| {
+            Ok(Box::new(FlowApp::new(
+                cc,
+                initial_file,
+                exam_mode,
+                lang_override,
+            )))
+        }),
     )
 }
 
@@ -137,6 +156,9 @@ pub struct FlowApp {
     pub(crate) current_func: usize,
     pub(crate) selected_stmt: Option<usize>,
     pub(crate) zoom: f32,
+    pub(crate) drag_state: CanvasDragState,
+    pub(crate) show_minimap: bool,
+    pub(crate) canvas_pending_scroll: Option<Vec2>,
 
     // Lingua interfaccia utente (IT / EN)
     pub lang: Lang,
@@ -177,6 +199,7 @@ pub struct FlowApp {
     pub(crate) theme_search: String,
     pub(crate) theme_brightness: ThemeBrightnessFilter,
     pub(crate) show_theme_editor: bool,
+    pub(crate) theme_editor_block_kind: BlockStyleKind,
 
     // Popup e modali
     pub(crate) insert_popup: Option<InsertPopup>,
@@ -197,6 +220,11 @@ pub struct FlowApp {
     pub(crate) grader_new_name: String,
     pub(crate) grader_new_inputs: String,
     pub(crate) grader_new_expected: String,
+    pub(crate) grader_new_weight: String,
+    pub(crate) grader_new_tolerance: String,
+    pub(crate) grader_new_exact: String,
+    pub(crate) grader_new_pattern: String,
+    pub(crate) grader_editing_opts: Option<usize>,
 
     // Auto-updater GitHub
     pub(crate) auto_check_updates: bool,
@@ -216,8 +244,9 @@ impl FlowApp {
         cc: &eframe::CreationContext<'_>,
         initial_file: Option<PathBuf>,
         exam_mode: bool,
+        lang_override: Option<UiLang>,
     ) -> Self {
-        let lang = Lang::default();
+        let lang = Lang::from_ui_lang(lang_override.unwrap_or_else(AppSettings::load_language));
         let t = lang.tr();
         let saved = AppSettings::load();
         let palettes = load_all_palettes();
@@ -257,6 +286,9 @@ impl FlowApp {
             current_func: 0,
             selected_stmt: None,
             zoom: saved.zoom,
+            drag_state: CanvasDragState::default(),
+            show_minimap: false,
+            canvas_pending_scroll: None,
             lang,
             exam_mode,
             exam_locked: exam_mode,
@@ -285,6 +317,7 @@ impl FlowApp {
             theme_search: String::new(),
             theme_brightness: ThemeBrightnessFilter::All,
             show_theme_editor: false,
+            theme_editor_block_kind: BlockStyleKind::Start,
             insert_popup: None,
             context_menu: None,
             stmt_editor: None,
@@ -301,6 +334,11 @@ impl FlowApp {
             grader_new_name: String::new(),
             grader_new_inputs: String::new(),
             grader_new_expected: String::new(),
+            grader_new_weight: "1".into(),
+            grader_new_tolerance: String::new(),
+            grader_new_exact: String::new(),
+            grader_new_pattern: String::new(),
+            grader_editing_opts: None,
             auto_check_updates: saved.auto_check_updates,
             update_rx: None,
             available_update: None,
@@ -362,6 +400,7 @@ impl FlowApp {
             new_lang,
             self.exam_mode,
         )));
+        self.save_settings();
     }
 
     pub(crate) fn save_settings(&self) {
@@ -377,11 +416,16 @@ impl FlowApp {
             RightPanelTab::Turtle => 2,
             RightPanelTab::Trace => 3,
         };
+        let custom_colors = self.palette_customized.then(|| {
+            let mut custom = CustomPaletteColors::from_palette(&self.palette);
+            if self.palette.bg_image_path.is_none() {
+                custom.clear_bg_image();
+            }
+            custom
+        });
         let settings = AppSettings {
             theme_name: self.palette.name.clone(),
-            custom_colors: self
-                .palette_customized
-                .then(|| CustomPaletteColors::from_palette(&self.palette)),
+            custom_colors,
             zoom: self.zoom,
             speed_idx,
             chat_mode: self.chat_mode,
@@ -395,7 +439,7 @@ impl FlowApp {
             auto_check_updates: self.auto_check_updates,
             last_file: self.file_path.as_ref().map(|p| p.display().to_string()),
         };
-        settings.save();
+        settings.save_with_language(self.lang.to_ui_lang());
     }
 
     pub(crate) fn set_exam_mode(&mut self, ctx: &egui::Context, enabled: bool) {
@@ -427,6 +471,7 @@ impl FlowApp {
         self.redo_stack.clear();
         self.current_func = 0;
         self.selected_stmt = None;
+        self.drag_state.clear();
         self.stop_execution();
         if open_turtle {
             self.show_right_panel = true;
@@ -558,6 +603,7 @@ impl FlowApp {
                 .current_func
                 .min(self.program.functions.len().saturating_sub(1));
             self.selected_stmt = None;
+            self.drag_state.clear();
             self.stop_execution();
             self.status = self.lang.tr().status_undone.into();
         }
@@ -571,6 +617,7 @@ impl FlowApp {
                 .current_func
                 .min(self.program.functions.len().saturating_sub(1));
             self.selected_stmt = None;
+            self.drag_state.clear();
             self.stop_execution();
             self.status = self.lang.tr().status_redone.into();
         }
@@ -582,6 +629,7 @@ impl FlowApp {
         self.redo_stack.clear();
         self.current_func = 0;
         self.selected_stmt = None;
+        self.drag_state.clear();
         self.file_path = None;
         self.dirty = false;
         self.stop_execution();
@@ -652,6 +700,7 @@ impl FlowApp {
         self.redo_stack.clear();
         self.current_func = 0;
         self.selected_stmt = None;
+        self.drag_state.clear();
         self.stop_execution();
         let fname = path
             .file_name()
@@ -1070,8 +1119,9 @@ impl eframe::App for FlowApp {
         self.render_status_bar(ctx);
         self.render_right_panel(ctx);
 
-        // Pannello centrale: diagramma di flusso strutturato
+        // Pannello centrale: diagramma di flusso strutturato (interattivo + minimappa)
         let mut actions = Vec::new();
+        let mut move_request = None;
         let exec_id = self
             .interp
             .as_ref()
@@ -1086,22 +1136,84 @@ impl eframe::App for FlowApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(self.palette.page))
             .show(ctx, |ui| {
-                egui::ScrollArea::both()
+                let mut scroll = egui::ScrollArea::both()
                     .id_salt("fg_canvas_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let func = &self.program.functions[self.current_func];
-                        actions = render_flowchart(
-                            ui,
-                            func,
-                            &self.palette,
-                            self.zoom,
-                            self.selected_stmt,
-                            exec_id,
-                            err_id,
+                    .auto_shrink([false, false]);
+                if let Some(pending) = self.canvas_pending_scroll.take() {
+                    scroll = scroll.scroll_offset(pending);
+                }
+                let scroll_out = scroll.show(ui, |ui| {
+                    let func = &self.program.functions[self.current_func];
+                    render_flowchart_interactive(
+                        ui,
+                        func,
+                        &self.palette,
+                        self.zoom,
+                        self.selected_stmt,
+                        exec_id,
+                        err_id,
+                        &mut self.drag_state,
+                    )
+                });
+                let render_res = scroll_out.inner;
+                actions = render_res.actions;
+                move_request = render_res.move_request;
+
+                if self.show_minimap {
+                    let vp = scroll_out.inner_rect;
+                    let pad = 16.0;
+                    let map_w = 176.0_f32.min((vp.width() - pad * 2.0).max(96.0));
+                    let map_h = 132.0_f32.min((vp.height() - pad * 2.0).max(76.0));
+                    if vp.width() >= map_w + pad && vp.height() >= map_h + pad {
+                        let map_rect = Rect::from_min_size(
+                            Pos2::new(vp.right() - map_w - pad, vp.bottom() - map_h - pad),
+                            Vec2::new(map_w, map_h),
                         );
-                    });
+                        let func = &self.program.functions[self.current_func];
+                        let canvas_size = Vec2::new(
+                            render_res.content_size.x.max(scroll_out.content_size.x),
+                            render_res.content_size.y.max(scroll_out.content_size.y),
+                        );
+                        let new_scroll = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(map_rect), |ui| {
+                                draw_minimap(
+                                    ui,
+                                    func,
+                                    &self.palette,
+                                    vp,
+                                    canvas_size,
+                                    scroll_out.state.offset,
+                                    self.zoom,
+                                )
+                            })
+                            .inner;
+                        if let Some(target_offset) = new_scroll {
+                            self.canvas_pending_scroll = Some(target_offset);
+                            ctx.request_repaint();
+                        }
+                    }
+                }
             });
+
+        if let Some(req) = move_request {
+            let prev_program = self.program.clone();
+            if apply_block_move(&mut self.program.functions[self.current_func], &req) {
+                self.undo_stack.push(prev_program);
+                if self.undo_stack.len() > 60 {
+                    self.undo_stack.remove(0);
+                }
+                self.redo_stack.clear();
+                self.dirty = true;
+                self.selected_stmt = Some(req.from_id);
+                self.insert_popup = None;
+                self.context_menu = None;
+                self.stop_execution();
+                if !self.exam_mode {
+                    AppSettings::save_autosave(&self.program);
+                }
+                self.status = self.lang.tr().status_stmt_moved.into();
+            }
+        }
 
         for action in actions {
             match action {

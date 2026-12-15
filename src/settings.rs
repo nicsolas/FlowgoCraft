@@ -570,6 +570,7 @@ impl AppSettings {
         }
     }
 
+    #[allow(dead_code)]
     pub fn save(&self) {
         let lang = Self::load_language();
         self.save_with_language(lang);

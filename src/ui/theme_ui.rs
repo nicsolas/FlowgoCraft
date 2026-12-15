@@ -1,8 +1,24 @@
-use crate::theme::{parse_schemes_from_zip_bytes, Palette};
+use crate::theme::{mix_color, parse_schemes_from_zip_bytes, BlockStyle, BlockStyleKind, Palette};
 use crate::ui::FlowApp;
 use eframe::egui::{self, Color32, Sense, Stroke, Vec2};
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
+
+fn block_base_fill(palette: &Palette, kind: BlockStyleKind) -> Color32 {
+    match kind {
+        BlockStyleKind::Start => palette.terminator,
+        BlockStyleKind::End => palette.end_fill,
+        BlockStyleKind::Declare => palette.declare,
+        BlockStyleKind::Assign => palette.assign,
+        BlockStyleKind::Input => palette.input,
+        BlockStyleKind::Output => palette.output,
+        BlockStyleKind::Decision => palette.decision,
+        BlockStyleKind::Loop => palette.loop_fill,
+        BlockStyleKind::Call => palette.call_fill,
+        BlockStyleKind::Comment => palette.comment_fill,
+    }
+}
 
 /// Filtro rapido chiari/scuri nel selettore schemi colori.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -238,55 +254,244 @@ impl FlowApp {
         }
     }
 
-    /// Modale editor personalizzato dei colori dello schema attivo.
+    /// Modale editor personalizzato dei colori e stili estesi (.fclr) dello schema attivo.
     pub(super) fn render_theme_editor(&mut self, ctx: &egui::Context) {
         if !self.show_theme_editor {
             return;
         }
-        let t = self.lang.tr();
+        let lang = self.lang;
+        let t = lang.tr();
         let mut open = true;
         let mut changed = false;
+        let mut reset_to_classic = false;
+        let mut pick_bg_image = false;
 
         egui::Window::new(t.theme_editor_title)
             .id(egui::Id::new("fg_theme_editor"))
             .collapsible(false)
+            .default_width(430.0)
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.set_min_width(340.0);
-                egui::Grid::new("palette_edit_grid")
-                    .num_columns(2)
+                egui::ScrollArea::vertical()
+                    .id_salt("fg_theme_editor_scroll")
+                    .max_height(560.0)
                     .show(ui, |ui| {
-                        let rows: [(&str, &mut Color32); 11] = [
-                            (t.theme_col_page, &mut self.palette.page),
-                            (t.theme_col_line, &mut self.palette.line),
-                            (t.theme_col_term, &mut self.palette.terminator),
-                            (t.theme_col_declare, &mut self.palette.declare),
-                            (t.theme_col_assign, &mut self.palette.assign),
-                            (t.theme_col_input, &mut self.palette.input),
-                            (t.theme_col_output, &mut self.palette.output),
-                            (t.theme_col_decision, &mut self.palette.decision),
-                            (t.theme_col_loop, &mut self.palette.loop_fill),
-                            (t.theme_col_call, &mut self.palette.call_fill),
-                            (t.theme_col_exec, &mut self.palette.executing),
-                        ];
-                        for (lbl, col) in rows {
-                            ui.label(lbl);
-                            if ui.color_edit_button_srgba(col).changed() {
+                        ui.set_min_width(390.0);
+                        egui::Grid::new("palette_edit_grid")
+                            .num_columns(2)
+                            .spacing([12.0, 5.0])
+                            .show(ui, |ui| {
+                                let rows: [(&str, &mut Color32); 12] = [
+                                    (t.theme_col_page, &mut self.palette.page),
+                                    (t.theme_col_line, &mut self.palette.line),
+                                    (t.theme_col_term, &mut self.palette.terminator),
+                                    (t.theme_col_end_fill, &mut self.palette.end_fill),
+                                    (t.theme_col_declare, &mut self.palette.declare),
+                                    (t.theme_col_assign, &mut self.palette.assign),
+                                    (t.theme_col_input, &mut self.palette.input),
+                                    (t.theme_col_output, &mut self.palette.output),
+                                    (t.theme_col_decision, &mut self.palette.decision),
+                                    (t.theme_col_loop, &mut self.palette.loop_fill),
+                                    (t.theme_col_call, &mut self.palette.call_fill),
+                                    (t.theme_col_exec, &mut self.palette.executing),
+                                ];
+                                for (lbl, col) in rows {
+                                    ui.label(lbl);
+                                    if ui.color_edit_button_srgba(col).changed() {
+                                        changed = true;
+                                    }
+                                    ui.end_row();
+                                }
+                                ui.label(t.theme_col_end_border);
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .color_edit_button_srgba(&mut self.palette.end_border)
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    ui.add_space(10.0);
+                                    ui.label(t.theme_col_end_text);
+                                    if ui
+                                        .color_edit_button_srgba(&mut self.palette.end_text)
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                });
+                                ui.end_row();
+                            });
+
+                        ui.separator();
+                        ui.label(egui::RichText::new(t.theme_bg_image_hdr).strong());
+                        ui.horizontal(|ui| {
+                            let bg_label = self
+                                .palette
+                                .bg_image_path
+                                .as_deref()
+                                .and_then(|p| {
+                                    Path::new(p)
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .or_else(|| Some(p.to_string()))
+                                })
+                                .unwrap_or_else(|| t.theme_bg_image_none.to_string());
+                            let lbl_resp = ui.label(egui::RichText::new(bg_label).small().weak());
+                            if let Some(full) = &self.palette.bg_image_path {
+                                lbl_resp.on_hover_text(full);
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add_enabled(
+                                            self.palette.bg_image_path.is_some(),
+                                            egui::Button::new(t.clear).small(),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.palette.bg_image_path = None;
+                                        changed = true;
+                                    }
+                                    if ui.small_button(t.theme_bg_image_choose).clicked() {
+                                        pick_bg_image = true;
+                                    }
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(t.theme_bg_image_opacity).small());
+                            let mut pct = (self.palette.bg_opacity.clamp(0.0, 1.0) * 100.0).round();
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut pct, 0.0..=100.0)
+                                        .suffix("%")
+                                        .fixed_decimals(0),
+                                )
+                                .changed()
+                            {
+                                self.palette.bg_opacity = (pct / 100.0).clamp(0.0, 1.0);
                                 changed = true;
                             }
-                            ui.end_row();
+                        });
+
+                        ui.separator();
+                        ui.label(egui::RichText::new(t.theme_block_style_hdr).strong());
+                        ui.horizontal(|ui| {
+                            ui.label(t.theme_block_kind_lbl);
+                            let selected_kind = self.theme_editor_block_kind;
+                            egui::ComboBox::from_id_salt("fg_theme_block_kind")
+                                .selected_text(lang.block_style_label(selected_kind))
+                                .width(175.0)
+                                .show_ui(ui, |ui| {
+                                    for kind in BlockStyleKind::ALL {
+                                        ui.selectable_value(
+                                            &mut self.theme_editor_block_kind,
+                                            kind,
+                                            lang.block_style_label(kind),
+                                        );
+                                    }
+                                });
+                            if ui.small_button(t.theme_reset_block_style).clicked() {
+                                *self.palette.block_style_mut(self.theme_editor_block_kind) =
+                                    BlockStyle::default();
+                                changed = true;
+                            }
+                        });
+
+                        let active_kind = self.theme_editor_block_kind;
+                        let base_fill = block_base_fill(&self.palette, active_kind);
+                        let style = self.palette.block_style_mut(active_kind);
+                        if ui
+                            .checkbox(&mut style.gradient_enabled, t.theme_gradient_enable)
+                            .changed()
+                        {
+                            if style.gradient_enabled && style.extra_colors.is_empty() {
+                                style
+                                    .extra_colors
+                                    .push(mix_color(base_fill, Color32::WHITE, 0.35));
+                            }
+                            changed = true;
+                        }
+                        ui.add_enabled_ui(style.gradient_enabled, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(t.theme_gradient_angle).small());
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut style.angle_deg, 0.0..=360.0)
+                                            .suffix("°")
+                                            .fixed_decimals(0),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(egui::RichText::new(t.theme_gradient_stops).small());
+                                let mut remove_stop: Option<usize> = None;
+                                for (idx, stop_col) in style.extra_colors.iter_mut().enumerate() {
+                                    if ui.color_edit_button_srgba(stop_col).changed() {
+                                        changed = true;
+                                    }
+                                    if ui.small_button("✕").clicked() {
+                                        remove_stop = Some(idx);
+                                    }
+                                }
+                                if let Some(idx) = remove_stop {
+                                    style.extra_colors.remove(idx);
+                                    changed = true;
+                                }
+                                if style.extra_colors.len() < 4
+                                    && ui.small_button(t.theme_gradient_add_stop).clicked()
+                                {
+                                    let seed =
+                                        style.extra_colors.last().copied().unwrap_or(base_fill);
+                                    style
+                                        .extra_colors
+                                        .push(mix_color(seed, Color32::BLACK, 0.2));
+                                    changed = true;
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(t.theme_block_opacity).small());
+                            let mut op_pct = (style.opacity.clamp(0.05, 1.0) * 100.0).round();
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut op_pct, 5.0..=100.0)
+                                        .suffix("%")
+                                        .fixed_decimals(0),
+                                )
+                                .changed()
+                            {
+                                style.opacity = (op_pct / 100.0).clamp(0.05, 1.0);
+                                changed = true;
+                            }
+                        });
+
+                        ui.separator();
+                        if ui.button(t.theme_reset_classic).clicked() {
+                            self.palette = Palette::classic();
+                            self.palette_customized = false;
+                            reset_to_classic = true;
+                            changed = true;
                         }
                     });
-                ui.separator();
-                if ui.button(t.theme_reset_classic).clicked() {
-                    self.palette = Palette::classic();
-                    self.palette_customized = false;
-                    changed = true;
-                }
             });
 
+        if pick_bg_image {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(t.filter_images, &["png", "jpg", "jpeg", "webp"])
+                .add_filter(t.filter_all_files, &["*"])
+                .pick_file()
+            {
+                self.palette.bg_image_path = Some(path.display().to_string());
+                changed = true;
+            }
+        }
         if changed {
-            if self.palette != Palette::classic() {
+            if !reset_to_classic {
                 self.palette_customized = true;
             }
             self.apply_egui_visuals(ctx);
