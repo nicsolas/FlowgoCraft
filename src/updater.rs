@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::Command;
 
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use crate::CURRENT_VERSION;
 const RELEASES_API_URL: &str = "https://api.github.com/repos/nicsolas/FlowgoCraft/releases/latest";
 
 #[derive(Clone, Debug)]

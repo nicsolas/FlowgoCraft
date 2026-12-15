@@ -1,8 +1,11 @@
 use crate::model::{Function, InsertLocation, Statement, StmtKind};
 use crate::theme::{color_to_hex, mix_color, BlockStyle, Palette};
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
-use std::sync::{Mutex, OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
+use std::sync::OnceLock;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn cached_bg_texture(ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
     static CACHE: OnceLock<Mutex<Option<(String, egui::TextureHandle)>>> = OnceLock::new();
     let lock = CACHE.get_or_init(|| Mutex::new(None));
@@ -22,6 +25,11 @@ fn cached_bg_texture(ctx: &egui::Context, path: &str) -> Option<egui::TextureHan
     );
     *guard = Some((path.to_string(), tex.clone()));
     Some(tex)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn cached_bg_texture(_ctx: &egui::Context, _path: &str) -> Option<egui::TextureHandle> {
+    None
 }
 
 /// Azione interattiva rilevata dal canvas del diagramma.
@@ -2335,6 +2343,7 @@ fn svg_text_opacity_attr(style: &BlockStyle) -> String {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn detect_image_mime(path: &str, bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return "image/png";
@@ -2362,6 +2371,7 @@ fn detect_image_mime(path: &str, bytes: &[u8]) -> &'static str {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn base64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -2445,6 +2455,7 @@ pub fn export_function_svg(func: &Function, palette: &Palette, transparent_bg: b
             "<rect width=\"100%\" height=\"100%\" fill=\"{}\"/>\n",
             color_to_hex(palette.page)
         ));
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(ref bg_path) = palette.bg_image_path {
             if let Ok(bytes) = std::fs::read(bg_path) {
                 if !bytes.is_empty() {

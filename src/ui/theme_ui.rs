@@ -2,7 +2,9 @@ use crate::theme::{mix_color, parse_schemes_from_zip_bytes, BlockStyle, BlockSty
 use crate::ui::FlowApp;
 use eframe::egui::{self, Color32, Sense, Stroke, Vec2};
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 fn block_base_fill(palette: &Palette, kind: BlockStyleKind) -> Color32 {
@@ -57,45 +59,76 @@ pub(crate) fn filter_palettes<'a>(
 
 impl FlowApp {
     pub(super) fn import_schemes_dialog(&mut self, ctx: &egui::Context) {
-        let lang = self.lang;
-        let t = lang.tr();
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter(t.filter_color_schemes, &["zip", "fclr"])
-            .pick_file()
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if ext == "fclr" {
-                match fs::read_to_string(&path).and_then(|txt| {
-                    let name = path
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
-                    Palette::from_fclr(&txt, &name, "Importati")
-                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-                }) {
-                    Ok(pal) => {
-                        self.palettes.push(pal.clone());
-                        self.set_palette(ctx, pal);
+            let lang = self.lang;
+            let t = lang.tr();
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(t.filter_color_schemes, &["zip", "fclr"])
+                .pick_file()
+            {
+                let fname = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                match fs::read(&path) {
+                    Ok(bytes) => self.import_schemes_from_bytes(ctx, &fname, &bytes),
+                    Err(e) => {
+                        let is_fclr = fname.to_ascii_lowercase().ends_with(".fclr");
+                        self.status = if is_fclr {
+                            lang.fmt_fclr_error(&e.to_string())
+                        } else {
+                            lang.fmt_zip_error(&e.to_string())
+                        };
                     }
-                    Err(e) => self.status = lang.fmt_fclr_error(&e.to_string()),
                 }
-            } else {
-                match fs::read(&path).and_then(|bytes| {
-                    parse_schemes_from_zip_bytes(&bytes)
-                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-                }) {
-                    Ok(mut schemes) => {
-                        let n = schemes.len();
-                        self.palettes.append(&mut schemes);
-                        self.status = lang.fmt_schemes_imported(n);
-                    }
-                    Err(e) => self.status = lang.fmt_zip_error(&e.to_string()),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_io::trigger_file_upload(
+                crate::web_io::UploadKind::ColorSchemes,
+                ".zip,.fclr",
+                false,
+                ctx.clone(),
+            );
+        }
+    }
+
+    pub(super) fn import_schemes_from_bytes(
+        &mut self,
+        ctx: &egui::Context,
+        fname: &str,
+        bytes: &[u8],
+    ) {
+        let lang = self.lang;
+        let ext = fname
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext == "fclr" {
+            let txt = String::from_utf8_lossy(bytes);
+            let stem = fname
+                .rsplit_once('.')
+                .map(|(s, _)| s)
+                .unwrap_or(fname)
+                .to_string();
+            match Palette::from_fclr(&txt, &stem, "Importati") {
+                Ok(pal) => {
+                    self.palettes.push(pal.clone());
+                    self.set_palette(ctx, pal);
                 }
+                Err(e) => self.status = lang.fmt_fclr_error(&e),
+            }
+        } else {
+            match parse_schemes_from_zip_bytes(bytes) {
+                Ok(mut schemes) => {
+                    let n = schemes.len();
+                    self.palettes.append(&mut schemes);
+                    self.status = lang.fmt_schemes_imported(n);
+                }
+                Err(e) => self.status = lang.fmt_zip_error(&e),
             }
         }
     }
@@ -264,6 +297,7 @@ impl FlowApp {
         let mut open = true;
         let mut changed = false;
         let mut reset_to_classic = false;
+        #[cfg(not(target_arch = "wasm32"))]
         let mut pick_bg_image = false;
 
         egui::Window::new(t.theme_editor_title)
@@ -322,58 +356,63 @@ impl FlowApp {
                                 ui.end_row();
                             });
 
-                        ui.separator();
-                        ui.label(egui::RichText::new(t.theme_bg_image_hdr).strong());
-                        ui.horizontal(|ui| {
-                            let bg_label = self
-                                .palette
-                                .bg_image_path
-                                .as_deref()
-                                .and_then(|p| {
-                                    Path::new(p)
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().into_owned())
-                                        .or_else(|| Some(p.to_string()))
-                                })
-                                .unwrap_or_else(|| t.theme_bg_image_none.to_string());
-                            let lbl_resp = ui.label(egui::RichText::new(bg_label).small().weak());
-                            if let Some(full) = &self.palette.bg_image_path {
-                                lbl_resp.on_hover_text(full);
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .add_enabled(
-                                            self.palette.bg_image_path.is_some(),
-                                            egui::Button::new(t.clear).small(),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.palette.bg_image_path = None;
-                                        changed = true;
-                                    }
-                                    if ui.small_button(t.theme_bg_image_choose).clicked() {
-                                        pick_bg_image = true;
-                                    }
-                                },
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(t.theme_bg_image_opacity).small());
-                            let mut pct = (self.palette.bg_opacity.clamp(0.0, 1.0) * 100.0).round();
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut pct, 0.0..=100.0)
-                                        .suffix("%")
-                                        .fixed_decimals(0),
-                                )
-                                .changed()
-                            {
-                                self.palette.bg_opacity = (pct / 100.0).clamp(0.0, 1.0);
-                                changed = true;
-                            }
-                        });
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            ui.separator();
+                            ui.label(egui::RichText::new(t.theme_bg_image_hdr).strong());
+                            ui.horizontal(|ui| {
+                                let bg_label = self
+                                    .palette
+                                    .bg_image_path
+                                    .as_deref()
+                                    .and_then(|p| {
+                                        Path::new(p)
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().into_owned())
+                                            .or_else(|| Some(p.to_string()))
+                                    })
+                                    .unwrap_or_else(|| t.theme_bg_image_none.to_string());
+                                let lbl_resp =
+                                    ui.label(egui::RichText::new(bg_label).small().weak());
+                                if let Some(full) = &self.palette.bg_image_path {
+                                    lbl_resp.on_hover_text(full);
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                self.palette.bg_image_path.is_some(),
+                                                egui::Button::new(t.clear).small(),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.palette.bg_image_path = None;
+                                            changed = true;
+                                        }
+                                        if ui.small_button(t.theme_bg_image_choose).clicked() {
+                                            pick_bg_image = true;
+                                        }
+                                    },
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(t.theme_bg_image_opacity).small());
+                                let mut pct =
+                                    (self.palette.bg_opacity.clamp(0.0, 1.0) * 100.0).round();
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut pct, 0.0..=100.0)
+                                            .suffix("%")
+                                            .fixed_decimals(0),
+                                    )
+                                    .changed()
+                                {
+                                    self.palette.bg_opacity = (pct / 100.0).clamp(0.0, 1.0);
+                                    changed = true;
+                                }
+                            });
+                        }
 
                         ui.separator();
                         ui.label(egui::RichText::new(t.theme_block_style_hdr).strong());
@@ -480,6 +519,7 @@ impl FlowApp {
                     });
             });
 
+        #[cfg(not(target_arch = "wasm32"))]
         if pick_bg_image {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter(t.filter_images, &["png", "jpg", "jpeg", "webp"])

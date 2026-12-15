@@ -4,7 +4,8 @@ use crate::model::Function;
 use crate::theme::Palette;
 use crate::ui::i18n::Lang;
 use crate::ui::FlowApp;
-use crate::updater::CURRENT_VERSION;
+use crate::CURRENT_VERSION;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 
 fn escape_html(s: &str) -> String {
@@ -150,30 +151,44 @@ function downloadPng() {{
 
 impl FlowApp {
     pub(super) fn export_svg(&mut self) {
-        let t = self.lang.tr();
         let func = &self.program.functions[self.current_func];
         let default_name = format!("{}.svg", func.name);
-        if let Some(mut path) = rfd::FileDialog::new()
-            .add_filter(t.filter_svg, &["svg"])
-            .set_file_name(&default_name)
-            .save_file()
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            if path.extension().is_none() {
-                path.set_extension("svg");
-            }
-            let svg = export_function_svg(func, &self.palette, false);
-            match fs::write(&path, svg) {
-                Ok(()) => {
-                    let fname = path.file_name().unwrap_or_default().to_string_lossy();
-                    self.status = self.lang.fmt_exported_svg(&fname);
+            let t = self.lang.tr();
+            if let Some(mut path) = rfd::FileDialog::new()
+                .add_filter(t.filter_svg, &["svg"])
+                .set_file_name(&default_name)
+                .save_file()
+            {
+                if path.extension().is_none() {
+                    path.set_extension("svg");
                 }
-                Err(e) => self.status = self.lang.fmt_export_svg_error(&e.to_string()),
+                let svg = export_function_svg(func, &self.palette, false);
+                match fs::write(&path, svg) {
+                    Ok(()) => {
+                        let fname = path.file_name().unwrap_or_default().to_string_lossy();
+                        self.status = self.lang.fmt_exported_svg(&fname);
+                    }
+                    Err(e) => self.status = self.lang.fmt_export_svg_error(&e.to_string()),
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let svg = export_function_svg(func, &self.palette, false);
+            match crate::web_io::download_text_file(
+                &default_name,
+                "image/svg+xml;charset=utf-8",
+                &svg,
+            ) {
+                Ok(()) => self.status = self.lang.fmt_exported_svg(&default_name),
+                Err(e) => self.status = self.lang.fmt_export_svg_error(&e),
             }
         }
     }
 
     pub(super) fn export_html_report(&mut self) {
-        let t = self.lang.tr();
         let func = &self.program.functions[self.current_func];
         let title = if self.program.metadata.name.trim().is_empty() {
             func.name.clone()
@@ -185,22 +200,36 @@ impl FlowApp {
         } else {
             format!("{}_scheda.html", func.name)
         };
-        if let Some(mut path) = rfd::FileDialog::new()
-            .add_filter(t.filter_html_sheet, &["html"])
-            .set_file_name(&default_name)
-            .save_file()
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            if path.extension().is_none() {
-                path.set_extension("html");
+            let t = self.lang.tr();
+            if let Some(mut path) = rfd::FileDialog::new()
+                .add_filter(t.filter_html_sheet, &["html"])
+                .set_file_name(&default_name)
+                .save_file()
+            {
+                if path.extension().is_none() {
+                    path.set_extension("html");
+                }
+                let html =
+                    build_html_report(func, &title, &self.palette, self.interp.as_ref(), self.lang);
+                match fs::write(&path, html) {
+                    Ok(()) => {
+                        let fname = path.file_name().unwrap_or_default().to_string_lossy();
+                        self.status = self.lang.fmt_exported_html(&fname);
+                    }
+                    Err(e) => self.status = self.lang.fmt_export_html_error(&e.to_string()),
+                }
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
             let html =
                 build_html_report(func, &title, &self.palette, self.interp.as_ref(), self.lang);
-            match fs::write(&path, html) {
-                Ok(()) => {
-                    let fname = path.file_name().unwrap_or_default().to_string_lossy();
-                    self.status = self.lang.fmt_exported_html(&fname);
-                }
-                Err(e) => self.status = self.lang.fmt_export_html_error(&e.to_string()),
+            match crate::web_io::download_text_file(&default_name, "text/html;charset=utf-8", &html)
+            {
+                Ok(()) => self.status = self.lang.fmt_exported_html(&default_name),
+                Err(e) => self.status = self.lang.fmt_export_html_error(&e),
             }
         }
     }
@@ -223,20 +252,30 @@ impl FlowApp {
                 self.program.functions[self.current_func].name
             )
         };
-        if let Some(mut path) = rfd::FileDialog::new()
-            .add_filter(t.filter_trace_csv, &["csv"])
-            .set_file_name(&default_name)
-            .save_file()
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            if path.extension().is_none() {
-                path.set_extension("csv");
-            }
-            match fs::write(&path, csv) {
-                Ok(()) => {
-                    let fname = path.file_name().unwrap_or_default().to_string_lossy();
-                    self.status = self.lang.fmt_exported_csv(&fname);
+            if let Some(mut path) = rfd::FileDialog::new()
+                .add_filter(t.filter_trace_csv, &["csv"])
+                .set_file_name(&default_name)
+                .save_file()
+            {
+                if path.extension().is_none() {
+                    path.set_extension("csv");
                 }
-                Err(e) => self.status = self.lang.fmt_export_csv_error(&e.to_string()),
+                match fs::write(&path, csv) {
+                    Ok(()) => {
+                        let fname = path.file_name().unwrap_or_default().to_string_lossy();
+                        self.status = self.lang.fmt_exported_csv(&fname);
+                    }
+                    Err(e) => self.status = self.lang.fmt_export_csv_error(&e.to_string()),
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            match crate::web_io::download_text_file(&default_name, "text/csv;charset=utf-8", &csv) {
+                Ok(()) => self.status = self.lang.fmt_exported_csv(&default_name),
+                Err(e) => self.status = self.lang.fmt_export_csv_error(&e),
             }
         }
     }

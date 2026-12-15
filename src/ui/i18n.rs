@@ -11,6 +11,7 @@ pub enum Lang {
     En,
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 impl Lang {
     pub const fn code(self) -> &'static str {
         match self {
@@ -551,6 +552,7 @@ fn fmt_pts(v: f64) -> String {
 
 /// Tabella completa di tutte le stringhe statiche dell'interfaccia.
 /// La tipizzazione forte garantisce a compile-time che ogni chiave esista in IT e EN.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Strings {
     // Speeds
     pub speed_instant: &'static str,

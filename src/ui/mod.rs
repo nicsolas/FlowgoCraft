@@ -13,22 +13,32 @@ use crate::codegen::CodeLang;
 use crate::cpp_import::import_cpp;
 use crate::eval::{Interpreter, StepResult};
 use crate::grader::{SuiteReport, TestSuite};
-use crate::model::{
-    read_text_lossy, InsertLocation, Parameter, Program, Statement, StmtKind, VarType,
-};
+#[cfg(target_arch = "wasm32")]
+use crate::model::decode_text_lossy;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::model::read_text_lossy;
+use crate::model::{InsertLocation, Parameter, Program, Statement, StmtKind, VarType};
 use crate::settings::{AppSettings, CustomPaletteColors, UiLang};
 use crate::theme::{load_all_palettes, BlockStyleKind, Palette};
 use crate::ui::i18n::Lang;
 use crate::ui::theme_ui::ThemeBrightnessFilter;
-use crate::updater::{self, ReleaseInfo, CURRENT_VERSION};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::updater::{self, ReleaseInfo};
+use crate::CURRENT_VERSION;
 use eframe::egui::{self, Pos2, Rect, Vec2};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
+#[cfg(not(target_arch = "wasm32"))]
 const APP_ICON_RGBA: &[u8] = include_bytes!("../../packaging/icon_64.rgba");
 
+#[cfg(not(target_arch = "wasm32"))]
 enum UpdateMsg {
     Checked(Result<Option<ReleaseInfo>, String>),
     Installed(Result<(), String>),
@@ -108,11 +118,13 @@ fn window_title(lang: Lang, exam_mode: bool) -> String {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 pub fn run(initial_file: Option<PathBuf>, exam_mode: bool) -> eframe::Result<()> {
     run_with_lang(initial_file, exam_mode, None)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_with_lang(
     initial_file: Option<PathBuf>,
     exam_mode: bool,
@@ -210,7 +222,9 @@ pub struct FlowApp {
     pub(crate) show_program_info: bool,
     pub(crate) show_about: bool,
     pub(crate) show_help: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) show_mcp_info: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) show_update_modal: bool,
     pub(crate) show_grader: bool,
 
@@ -231,9 +245,13 @@ pub struct FlowApp {
 
     // Auto-updater GitHub
     pub(crate) auto_check_updates: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     update_rx: Option<Receiver<UpdateMsg>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) available_update: Option<ReleaseInfo>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) update_status: String,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) update_busy: bool,
 
     // Documento e stato
@@ -243,6 +261,17 @@ pub struct FlowApp {
 }
 
 impl FlowApp {
+    #[cfg(target_arch = "wasm32")]
+    pub fn new_web(
+        cc: &eframe::CreationContext<'_>,
+        exam_mode: bool,
+        lang_override: Option<UiLang>,
+    ) -> Self {
+        let app = Self::new(cc, None, exam_mode, lang_override);
+        crate::web_io::set_document_title(&window_title(app.lang, app.exam_mode));
+        app
+    }
+
     fn new(
         cc: &eframe::CreationContext<'_>,
         initial_file: Option<PathBuf>,
@@ -329,7 +358,9 @@ impl FlowApp {
             show_program_info: false,
             show_about: false,
             show_help: false,
+            #[cfg(not(target_arch = "wasm32"))]
             show_mcp_info: false,
+            #[cfg(not(target_arch = "wasm32"))]
             show_update_modal: false,
             show_grader: false,
             grader_suite: TestSuite::empty(),
@@ -346,9 +377,13 @@ impl FlowApp {
             grader_edit_pattern: String::new(),
             grader_edit_exact: String::new(),
             auto_check_updates: saved.auto_check_updates,
+            #[cfg(not(target_arch = "wasm32"))]
             update_rx: None,
+            #[cfg(not(target_arch = "wasm32"))]
             available_update: None,
+            #[cfg(not(target_arch = "wasm32"))]
             update_status: lang.fmt_current_version(CURRENT_VERSION),
+            #[cfg(not(target_arch = "wasm32"))]
             update_busy: false,
             file_path: None,
             dirty: false,
@@ -359,31 +394,49 @@ impl FlowApp {
             },
         };
         app.apply_egui_visuals(&cc.egui_ctx);
-        if let Some(path) = initial_file {
-            if let Err(e) = app.open_path(&path) {
-                app.status = app.lang.fmt_cannot_open_file(&e);
-            }
-        } else if !exam_mode {
-            if let Some(restored) = AppSettings::load_autosave() {
-                let has_stmts = restored.functions.len() > 1 || restored.count_statements(0) > 0;
-                if has_stmts {
-                    app.program = restored;
-                    if let Some(last) = saved.last_file.map(PathBuf::from) {
-                        if last.exists() {
-                            app.file_path = Some(last);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(path) = initial_file {
+                if let Err(e) = app.open_path(&path) {
+                    app.status = app.lang.fmt_cannot_open_file(&e);
+                }
+            } else if !exam_mode {
+                if let Some(restored) = AppSettings::load_autosave() {
+                    let has_stmts =
+                        restored.functions.len() > 1 || restored.count_statements(0) > 0;
+                    if has_stmts {
+                        app.program = restored;
+                        if let Some(last) = saved.last_file.map(PathBuf::from) {
+                            if last.exists() {
+                                app.file_path = Some(last);
+                            }
                         }
+                        app.status = app.lang.tr().status_session_restored.into();
                     }
-                    app.status = app.lang.tr().status_session_restored.into();
+                } else if let Some(last) = saved.last_file.map(PathBuf::from) {
+                    if last.exists() {
+                        let _ = app.open_path(&last);
+                    }
                 }
-            } else if let Some(last) = saved.last_file.map(PathBuf::from) {
-                if last.exists() {
-                    let _ = app.open_path(&last);
-                }
+            }
+            // Controllo silenzioso aggiornamenti in background all'avvio (disattivato in Modalità Verifica)
+            if !exam_mode && app.auto_check_updates {
+                app.start_update_check(false);
             }
         }
-        // Controllo silenzioso aggiornamenti in background all'avvio (disattivato in Modalità Verifica)
-        if !exam_mode && app.auto_check_updates {
-            app.start_update_check(false);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = initial_file;
+            if !exam_mode {
+                if let Some(restored) = AppSettings::load_autosave() {
+                    let has_stmts =
+                        restored.functions.len() > 1 || restored.count_statements(0) > 0;
+                    if has_stmts {
+                        app.program = restored;
+                        app.status = app.lang.tr().status_session_restored.into();
+                    }
+                }
+            }
         }
         app
     }
@@ -394,6 +447,7 @@ impl FlowApp {
         }
         self.lang = new_lang;
         self.status = new_lang.tr().status_lang_switched.into();
+        #[cfg(not(target_arch = "wasm32"))]
         if !self.update_busy {
             if let Some(info) = &self.available_update {
                 self.update_status =
@@ -402,10 +456,14 @@ impl FlowApp {
                 self.update_status = new_lang.fmt_current_version(CURRENT_VERSION);
             }
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title(
-            new_lang,
-            self.exam_mode,
-        )));
+        let title = window_title(new_lang, self.exam_mode);
+        #[cfg(not(target_arch = "wasm32"))]
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            crate::web_io::set_document_title(&title);
+        }
         self.save_settings();
     }
 
@@ -457,7 +515,10 @@ impl FlowApp {
         self.exam_mode = enabled;
         if enabled {
             self.show_code = false;
-            self.show_mcp_info = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.show_mcp_info = false;
+            }
             if self.right_layout == RightPanelTab::Code {
                 self.right_layout = RightPanelTab::Variables;
             }
@@ -465,10 +526,14 @@ impl FlowApp {
         } else {
             self.status = t.status_exam_disabled.into();
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title(
-            self.lang,
-            self.exam_mode,
-        )));
+        let title = window_title(self.lang, self.exam_mode);
+        #[cfg(not(target_arch = "wasm32"))]
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = ctx;
+            crate::web_io::set_document_title(&title);
+        }
     }
 
     pub(crate) fn load_example(&mut self, program: Program, label: &str, open_turtle: bool) {
@@ -489,6 +554,7 @@ impl FlowApp {
         self.status = self.lang.fmt_example_loaded(label);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn start_update_check(&mut self, open_modal: bool) {
         if open_modal {
             self.show_update_modal = true;
@@ -505,6 +571,7 @@ impl FlowApp {
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn start_update_install(&mut self) {
         let Some(info) = self.available_update.clone() else {
             return;
@@ -521,6 +588,7 @@ impl FlowApp {
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn poll_updater(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.update_rx else {
             return;
@@ -644,62 +712,107 @@ impl FlowApp {
         self.status = self.lang.tr().status_new_diagram.into();
     }
 
-    pub(crate) fn open_file(&mut self) {
-        let t = self.lang.tr();
-        let dialog = if self.exam_mode {
-            rfd::FileDialog::new()
-                .add_filter(t.filter_diagrams_exam, &["fprg", "flow"])
-                .add_filter(t.filter_all_files, &["*"])
-        } else {
-            rfd::FileDialog::new()
-                .add_filter(t.filter_diagrams_all, &["fprg", "cpp", "flow"])
-                .add_filter(t.filter_fprg, &["fprg"])
-                .add_filter(t.filter_cpp, &["cpp"])
-                .add_filter(t.filter_all_files, &["*"])
-        };
-        if let Some(path) = dialog.pick_file() {
-            if let Err(e) = self.open_path(&path) {
-                self.status = self.lang.fmt_open_error(&e);
+    pub(crate) fn open_file(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = ctx;
+            let t = self.lang.tr();
+            let dialog = if self.exam_mode {
+                rfd::FileDialog::new()
+                    .add_filter(t.filter_diagrams_exam, &["fprg", "flow"])
+                    .add_filter(t.filter_all_files, &["*"])
+            } else {
+                rfd::FileDialog::new()
+                    .add_filter(t.filter_diagrams_all, &["fprg", "cpp", "flow"])
+                    .add_filter(t.filter_fprg, &["fprg"])
+                    .add_filter(t.filter_cpp, &["cpp"])
+                    .add_filter(t.filter_all_files, &["*"])
+            };
+            if let Some(path) = dialog.pick_file() {
+                if let Err(e) = self.open_path(&path) {
+                    self.status = self.lang.fmt_open_error(&e);
+                }
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let accept = if self.exam_mode {
+                ".fprg,.flow"
+            } else {
+                ".fprg,.cpp,.cc,.cxx,.flow"
+            };
+            crate::web_io::trigger_file_upload(
+                crate::web_io::UploadKind::Program,
+                accept,
+                false,
+                ctx.clone(),
+            );
         }
     }
 
-    pub(crate) fn import_cpp_file(&mut self) {
+    pub(crate) fn import_cpp_file(&mut self, ctx: &egui::Context) {
         let t = self.lang.tr();
         if self.exam_mode {
             self.status = t.status_cpp_exam_disabled.into();
             return;
         }
-        let dialog = rfd::FileDialog::new()
-            .add_filter(t.filter_cpp_source, &["cpp", "cc", "cxx"])
-            .add_filter(t.filter_all_files, &["*"]);
-        if let Some(path) = dialog.pick_file() {
-            if let Err(e) = self.open_path(&path) {
-                self.status = self.lang.fmt_cpp_import_error(&e);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = ctx;
+            let dialog = rfd::FileDialog::new()
+                .add_filter(t.filter_cpp_source, &["cpp", "cc", "cxx"])
+                .add_filter(t.filter_all_files, &["*"]);
+            if let Some(path) = dialog.pick_file() {
+                if let Err(e) = self.open_path(&path) {
+                    self.status = self.lang.fmt_cpp_import_error(&e);
+                }
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_io::trigger_file_upload(
+                crate::web_io::UploadKind::Cpp,
+                ".cpp,.cc,.cxx",
+                false,
+                ctx.clone(),
+            );
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn open_path(&mut self, path: &Path) -> Result<(), String> {
         let text = read_text_lossy(path)?;
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let fname = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.open_from_text(&fname, &text, Some(path.to_path_buf()))
+    }
+
+    pub(crate) fn open_from_text(
+        &mut self,
+        fname: &str,
+        text: &str,
+        path: Option<PathBuf>,
+    ) -> Result<(), String> {
+        let ext = fname
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
         let is_cpp = ext == "cpp" || ext == "cc" || ext == "cxx";
         if is_cpp && self.exam_mode {
             return Err(self.lang.tr().status_cpp_exam_disabled.into());
         }
         let prog = if is_cpp {
-            import_cpp(&text)?
+            import_cpp(text)?
         } else if text.trim_start().starts_with("<?xml")
             || text.contains("<flowgorithm")
             || text.trim_start().starts_with("%PDF-")
         {
-            Program::from_fprg_xml(&text)?
+            Program::from_fprg_xml(text)?
         } else {
-            Program::from_legacy_flow(&text)?
+            Program::from_legacy_flow(text)?
         };
         self.program = prog;
         self.undo_stack.clear();
@@ -708,19 +821,14 @@ impl FlowApp {
         self.selected_stmt = None;
         self.drag_state.clear();
         self.stop_execution();
-        let fname = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
         if is_cpp {
             self.file_path = None;
             self.dirty = true;
-            self.status = self.lang.fmt_imported_cpp(&fname);
+            self.status = self.lang.fmt_imported_cpp(fname);
         } else {
-            self.file_path = Some(path.to_path_buf());
+            self.file_path = path;
             self.dirty = false;
-            self.status = self.lang.fmt_opened(&fname);
+            self.status = self.lang.fmt_opened(fname);
         }
         if !self.exam_mode {
             AppSettings::save_autosave(&self.program);
@@ -731,40 +839,109 @@ impl FlowApp {
 
     pub(crate) fn save_file(&mut self, save_as: bool) {
         let t = self.lang.tr();
-        let target = if !save_as {
-            self.file_path.clone()
-        } else {
-            None
-        };
-        let path = target.or_else(|| {
-            let default_name = self
-                .file_path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| t.default_diagram_name.into());
-            rfd::FileDialog::new()
-                .add_filter(t.filter_fprg, &["fprg"])
-                .set_file_name(&default_name)
-                .save_file()
-        });
-        if let Some(mut p) = path {
-            if p.extension().is_none() {
-                p.set_extension("fprg");
+        let default_name = self
+            .file_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| t.default_diagram_name.into());
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let target = if !save_as {
+                self.file_path.clone()
+            } else {
+                None
+            };
+            let path = target.or_else(|| {
+                rfd::FileDialog::new()
+                    .add_filter(t.filter_fprg, &["fprg"])
+                    .set_file_name(&default_name)
+                    .save_file()
+            });
+            if let Some(mut p) = path {
+                if p.extension().is_none() {
+                    p.set_extension("fprg");
+                }
+                let xml = self.program.to_fprg_xml();
+                match fs::write(&p, xml) {
+                    Ok(()) => {
+                        self.file_path = Some(p.clone());
+                        self.dirty = false;
+                        if !self.exam_mode {
+                            AppSettings::save_autosave(&self.program);
+                        }
+                        self.save_settings();
+                        let fname = p.file_name().unwrap_or_default().to_string_lossy();
+                        self.status = self.lang.fmt_saved(&fname);
+                    }
+                    Err(e) => self.status = self.lang.fmt_save_error(&e.to_string()),
+                }
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = save_as;
+            let fname = if default_name.ends_with(".fprg") {
+                default_name
+            } else {
+                format!("{default_name}.fprg")
+            };
             let xml = self.program.to_fprg_xml();
-            match fs::write(&p, xml) {
+            match crate::web_io::download_text_file(&fname, "application/xml;charset=utf-8", &xml) {
                 Ok(()) => {
-                    self.file_path = Some(p.clone());
+                    self.file_path = Some(PathBuf::from(&fname));
                     self.dirty = false;
                     if !self.exam_mode {
                         AppSettings::save_autosave(&self.program);
                     }
                     self.save_settings();
-                    let fname = p.file_name().unwrap_or_default().to_string_lossy();
                     self.status = self.lang.fmt_saved(&fname);
                 }
-                Err(e) => self.status = self.lang.fmt_save_error(&e.to_string()),
+                Err(e) => self.status = self.lang.fmt_save_error(&e),
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn poll_web_uploads(&mut self, ctx: &egui::Context) {
+        use crate::web_io::UploadKind;
+
+        let batches = crate::web_io::take_pending_uploads();
+        for batch in batches {
+            match batch.kind {
+                UploadKind::Program => {
+                    if let Some(file) = batch.files.into_iter().next() {
+                        let text = decode_text_lossy(&file.bytes);
+                        if let Err(e) =
+                            self.open_from_text(&file.name, &text, Some(PathBuf::from(&file.name)))
+                        {
+                            self.status = self.lang.fmt_open_error(&e);
+                        }
+                    }
+                }
+                UploadKind::Cpp => {
+                    if let Some(file) = batch.files.into_iter().next() {
+                        let text = decode_text_lossy(&file.bytes);
+                        if let Err(e) = self.open_from_text(&file.name, &text, None) {
+                            self.status = self.lang.fmt_cpp_import_error(&e);
+                        }
+                    }
+                }
+                UploadKind::TestSuite => {
+                    if let Some(file) = batch.files.into_iter().next() {
+                        let text = decode_text_lossy(&file.bytes);
+                        self.apply_loaded_grader_suite(&text);
+                    }
+                }
+                UploadKind::ClassGradeFiles => {
+                    self.grade_uploaded_class_files(batch.files);
+                }
+                UploadKind::ColorSchemes => {
+                    if let Some(file) = batch.files.into_iter().next() {
+                        self.import_schemes_from_bytes(ctx, &file.name, &file.bytes);
+                    }
+                }
             }
         }
     }
@@ -1010,7 +1187,7 @@ impl FlowApp {
             self.new_diagram();
         }
         if ctrl_o {
-            self.open_file();
+            self.open_file(ctx);
         }
         if ctrl_s {
             self.save_file(false);
@@ -1039,6 +1216,7 @@ impl FlowApp {
         if f4 {
             self.show_program_info = true;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if !self.exam_mode
             && ctx.input(|i| {
                 (i.modifiers.ctrl || i.modifiers.command)
@@ -1073,15 +1251,36 @@ impl Drop for FlowApp {
 
 impl eframe::App for FlowApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
         self.poll_updater(ctx);
+        #[cfg(target_arch = "wasm32")]
+        self.poll_web_uploads(ctx);
         self.handle_shortcuts(ctx);
 
         // Apertura tramite drag & drop di file .fprg / .cpp / .flow sulla finestra
-        let dropped: Option<PathBuf> =
-            ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
-        if let Some(path) = dropped {
-            if let Err(e) = self.open_path(&path) {
-                self.status = self.lang.fmt_dropped_open_error(&e);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dropped: Option<PathBuf> =
+                ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
+            if let Some(path) = dropped {
+                if let Err(e) = self.open_path(&path) {
+                    self.status = self.lang.fmt_dropped_open_error(&e);
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let dropped: Option<(String, Vec<u8>)> = ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .find_map(|f| f.bytes.as_ref().map(|b| (f.name.clone(), b.to_vec())))
+            });
+            if let Some((name, bytes)) = dropped {
+                let text = decode_text_lossy(&bytes);
+                if let Err(e) = self.open_from_text(&name, &text, Some(PathBuf::from(&name))) {
+                    self.status = self.lang.fmt_dropped_open_error(&e);
+                }
             }
         }
 

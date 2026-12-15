@@ -3,7 +3,7 @@ use crate::model::{ForDirection, Function, Parameter, StmtKind, TurnDirection, V
 use crate::settings::AppSettings;
 use crate::theme::mix_color;
 use crate::ui::{FlowApp, FunctionEditor};
-use crate::updater::CURRENT_VERSION;
+use crate::CURRENT_VERSION;
 use eframe::egui::{self, Color32, Id, Stroke, Vec2};
 
 impl FlowApp {
@@ -965,6 +965,7 @@ impl FlowApp {
         }
 
         // Integrazione AI / Server MCP
+        #[cfg(not(target_arch = "wasm32"))]
         if self.show_mcp_info && !self.exam_mode {
             let mut open = true;
             let cfg_json = crate::mcp::mcp_client_config_json();
@@ -1004,6 +1005,7 @@ impl FlowApp {
         }
 
         // Sezione Aggiornamenti GitHub Releases
+        #[cfg(not(target_arch = "wasm32"))]
         if self.show_update_modal {
             let mut open = true;
             let mut check_now = false;

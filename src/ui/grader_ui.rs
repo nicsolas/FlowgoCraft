@@ -3,29 +3,43 @@ use crate::grader::{
     export_weighted_class_html_report, run_test_suite, TestCase, TestCaseOptions, TestSuite,
     WeightedStudentGradeRow,
 };
-use crate::model::{read_text_lossy, Program};
+#[cfg(target_arch = "wasm32")]
+use crate::model::decode_text_lossy;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::model::read_text_lossy;
+use crate::model::Program;
 use crate::ui::FlowApp;
 use eframe::egui::{self, Color32};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
-fn load_student_program(path: &Path) -> Result<Program, String> {
-    let text = read_text_lossy(path)?;
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+fn parse_student_program(fname: &str, text: &str) -> Result<Program, String> {
+    let ext = fname
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     if ext == "cpp" || ext == "cc" || ext == "cxx" {
-        import_cpp(&text)
+        import_cpp(text)
     } else if text.trim_start().starts_with("<?xml")
         || text.contains("<flowgorithm")
         || text.trim_start().starts_with("%PDF-")
     {
-        Program::from_fprg_xml(&text)
+        Program::from_fprg_xml(text)
     } else {
-        Program::from_legacy_flow(&text)
+        Program::from_legacy_flow(text)
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_student_program(path: &Path) -> Result<Program, String> {
+    let text = read_text_lossy(path)?;
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    parse_student_program(fname, &text)
 }
 
 fn parse_optional_text(raw: &str, unescape_nl: bool) -> Option<String> {
@@ -476,93 +490,130 @@ impl FlowApp {
             self.grader_report = None;
         }
         if load_suite {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter(t.filter_test_suite, &["json"])
-                .pick_file()
+            #[cfg(not(target_arch = "wasm32"))]
             {
-                match read_text_lossy(&path).and_then(|txt| TestSuite::from_json(&txt)) {
-                    Ok(suite) => {
-                        self.grader_suite = suite;
-                        self.grader_report = None;
-                        self.grader_editing_opts = None;
-                        self.grader_edit_tol.clear();
-                        self.grader_edit_pattern.clear();
-                        self.grader_edit_exact.clear();
-                        self.status = t.status_suite_loaded.into();
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter(t.filter_test_suite, &["json"])
+                    .pick_file()
+                {
+                    match read_text_lossy(&path) {
+                        Ok(txt) => self.apply_loaded_grader_suite(&txt),
+                        Err(e) => self.status = lang.fmt_grader_load_error(&e),
                     }
-                    Err(e) => self.status = lang.fmt_grader_load_error(&e),
                 }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::web_io::trigger_file_upload(
+                    crate::web_io::UploadKind::TestSuite,
+                    ".json",
+                    false,
+                    ctx.clone(),
+                );
             }
         }
         if save_suite {
-            if let Some(mut path) = rfd::FileDialog::new()
-                .add_filter(t.filter_test_suite, &["json"])
-                .set_file_name(t.default_suite_name)
-                .save_file()
+            #[cfg(not(target_arch = "wasm32"))]
             {
-                if path.extension().is_none() {
-                    path.set_extension("json");
+                if let Some(mut path) = rfd::FileDialog::new()
+                    .add_filter(t.filter_test_suite, &["json"])
+                    .set_file_name(t.default_suite_name)
+                    .save_file()
+                {
+                    if path.extension().is_none() {
+                        path.set_extension("json");
+                    }
+                    match fs::write(&path, self.grader_suite.to_json_pretty()) {
+                        Ok(()) => self.status = t.status_suite_saved.into(),
+                        Err(e) => self.status = lang.fmt_grader_save_error(&e.to_string()),
+                    }
                 }
-                match fs::write(&path, self.grader_suite.to_json_pretty()) {
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let json = self.grader_suite.to_json_pretty();
+                match crate::web_io::download_text_file(
+                    t.default_suite_name,
+                    "application/json;charset=utf-8",
+                    &json,
+                ) {
                     Ok(()) => self.status = t.status_suite_saved.into(),
-                    Err(e) => self.status = lang.fmt_grader_save_error(&e.to_string()),
+                    Err(e) => self.status = lang.fmt_grader_save_error(&e),
                 }
             }
         }
         if export_class_html {
-            let dialog = if self.exam_mode {
-                rfd::FileDialog::new()
-                    .add_filter(t.filter_diagrams_exam, &["fprg", "flow"])
-                    .add_filter(t.filter_all_files, &["*"])
-            } else {
-                rfd::FileDialog::new()
-                    .add_filter(t.filter_diagrams_all, &["fprg", "cpp", "flow"])
-                    .add_filter(t.filter_fprg, &["fprg"])
-                    .add_filter(t.filter_all_files, &["*"])
-            };
-            if let Some(files) = dialog.pick_files() {
-                if !files.is_empty() {
-                    let mut rows = Vec::with_capacity(files.len());
-                    for f in &files {
-                        let display = f
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| f.display().to_string());
-                        match load_student_program(f) {
-                            Ok(prog) => {
-                                let rep = run_test_suite(&prog, &self.grader_suite);
-                                rows.push(WeightedStudentGradeRow::from_report(display, &rep));
-                            }
-                            Err(err) => {
-                                rows.push(WeightedStudentGradeRow::from_error(
-                                    display,
-                                    &self.grader_suite,
-                                    err,
-                                ));
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let dialog = if self.exam_mode {
+                    rfd::FileDialog::new()
+                        .add_filter(t.filter_diagrams_exam, &["fprg", "flow"])
+                        .add_filter(t.filter_all_files, &["*"])
+                } else {
+                    rfd::FileDialog::new()
+                        .add_filter(t.filter_diagrams_all, &["fprg", "cpp", "flow"])
+                        .add_filter(t.filter_fprg, &["fprg"])
+                        .add_filter(t.filter_all_files, &["*"])
+                };
+                if let Some(files) = dialog.pick_files() {
+                    if !files.is_empty() {
+                        let mut rows = Vec::with_capacity(files.len());
+                        for f in &files {
+                            let display = f
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| f.display().to_string());
+                            match load_student_program(f) {
+                                Ok(prog) => {
+                                    let rep = run_test_suite(&prog, &self.grader_suite);
+                                    rows.push(WeightedStudentGradeRow::from_report(display, &rep));
+                                }
+                                Err(err) => {
+                                    rows.push(WeightedStudentGradeRow::from_error(
+                                        display,
+                                        &self.grader_suite,
+                                        err,
+                                    ));
+                                }
                             }
                         }
-                    }
-                    if let Some(mut out_path) = rfd::FileDialog::new()
-                        .add_filter(t.filter_html_report, &["html"])
-                        .set_file_name(t.default_class_report_name)
-                        .save_file()
-                    {
-                        if out_path.extension().is_none() {
-                            out_path.set_extension("html");
-                        }
-                        let html = export_weighted_class_html_report(&self.grader_suite, &rows);
-                        match fs::write(&out_path, html) {
-                            Ok(()) => {
-                                let fname =
-                                    out_path.file_name().unwrap_or_default().to_string_lossy();
-                                self.status = lang.fmt_grader_class_html_saved(rows.len(), &fname);
+                        if let Some(mut out_path) = rfd::FileDialog::new()
+                            .add_filter(t.filter_html_report, &["html"])
+                            .set_file_name(t.default_class_report_name)
+                            .save_file()
+                        {
+                            if out_path.extension().is_none() {
+                                out_path.set_extension("html");
                             }
-                            Err(e) => {
-                                self.status = lang.fmt_grader_class_html_error(&e.to_string());
+                            let html = export_weighted_class_html_report(&self.grader_suite, &rows);
+                            match fs::write(&out_path, html) {
+                                Ok(()) => {
+                                    let fname =
+                                        out_path.file_name().unwrap_or_default().to_string_lossy();
+                                    self.status =
+                                        lang.fmt_grader_class_html_saved(rows.len(), &fname);
+                                }
+                                Err(e) => {
+                                    self.status = lang.fmt_grader_class_html_error(&e.to_string());
+                                }
                             }
                         }
                     }
                 }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let accept = if self.exam_mode {
+                    ".fprg,.flow"
+                } else {
+                    ".fprg,.cpp,.cc,.cxx,.flow"
+                };
+                crate::web_io::trigger_file_upload(
+                    crate::web_io::UploadKind::ClassGradeFiles,
+                    accept,
+                    true,
+                    ctx.clone(),
+                );
             }
         }
         if run_now {
@@ -578,6 +629,63 @@ impl FlowApp {
         }
         if !open {
             self.show_grader = false;
+        }
+    }
+
+    pub(super) fn apply_loaded_grader_suite(&mut self, txt: &str) {
+        let lang = self.lang;
+        let t = lang.tr();
+        match TestSuite::from_json(txt) {
+            Ok(suite) => {
+                self.grader_suite = suite;
+                self.grader_report = None;
+                self.grader_editing_opts = None;
+                self.grader_edit_tol.clear();
+                self.grader_edit_pattern.clear();
+                self.grader_edit_exact.clear();
+                self.status = t.status_suite_loaded.into();
+            }
+            Err(e) => self.status = lang.fmt_grader_load_error(&e),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn grade_uploaded_class_files(&mut self, files: Vec<crate::web_io::UploadedFile>) {
+        if files.is_empty() {
+            return;
+        }
+        let lang = self.lang;
+        let t = lang.tr();
+        let mut rows = Vec::with_capacity(files.len());
+        for f in files {
+            let text = decode_text_lossy(&f.bytes);
+            match parse_student_program(&f.name, &text) {
+                Ok(prog) => {
+                    let rep = run_test_suite(&prog, &self.grader_suite);
+                    rows.push(WeightedStudentGradeRow::from_report(f.name, &rep));
+                }
+                Err(err) => {
+                    rows.push(WeightedStudentGradeRow::from_error(
+                        f.name,
+                        &self.grader_suite,
+                        err,
+                    ));
+                }
+            }
+        }
+        let html = export_weighted_class_html_report(&self.grader_suite, &rows);
+        match crate::web_io::download_text_file(
+            t.default_class_report_name,
+            "text/html;charset=utf-8",
+            &html,
+        ) {
+            Ok(()) => {
+                self.status =
+                    lang.fmt_grader_class_html_saved(rows.len(), t.default_class_report_name);
+            }
+            Err(e) => {
+                self.status = lang.fmt_grader_class_html_error(&e);
+            }
         }
     }
 }

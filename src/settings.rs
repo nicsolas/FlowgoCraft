@@ -3,8 +3,15 @@ use crate::model::Program;
 use crate::theme::{color_to_hex, parse_color, BlockStyle, BlockStyleKind, Palette};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
+
+#[cfg(target_arch = "wasm32")]
+const WEB_SETTINGS_KEY: &str = "flowgocraft_settings_v1";
+#[cfg(target_arch = "wasm32")]
+const WEB_AUTOSAVE_KEY: &str = "flowgocraft_autosave_v1";
 
 /// Lingua dell'interfaccia utente (Italiano / English).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -45,6 +52,7 @@ impl UiLang {
 }
 
 /// Cartella di configurazione utente (`~/.config/flowgocraft` su Linux, `%APPDATA%\FlowgoCraft` su Windows).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn config_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
@@ -409,12 +417,39 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    #[cfg(not(target_arch = "wasm32"))]
     fn settings_path() -> PathBuf {
         config_dir().join("settings.json")
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn autosave_path() -> PathBuf {
         config_dir().join("autosave.fprg")
+    }
+
+    fn read_settings_raw() -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_io::storage_get(WEB_SETTINGS_KEY)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            fs::read_to_string(Self::settings_path()).ok()
+        }
+    }
+
+    fn write_settings_raw(content: &str) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_io::storage_set(WEB_SETTINGS_KEY, content);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = config_dir();
+            if fs::create_dir_all(&dir).is_ok() {
+                let _ = fs::write(Self::settings_path(), content);
+            }
+        }
     }
 
     pub fn language_from_json(v: &Value) -> UiLang {
@@ -425,7 +460,7 @@ impl AppSettings {
     }
 
     pub fn load_language() -> UiLang {
-        let Ok(text) = fs::read_to_string(Self::settings_path()) else {
+        let Some(text) = Self::read_settings_raw() else {
             return UiLang::default();
         };
         let Ok(v) = serde_json::from_str::<Value>(&text) else {
@@ -436,12 +471,7 @@ impl AppSettings {
 
     #[allow(dead_code)]
     pub fn save_language(lang: UiLang) {
-        let dir = config_dir();
-        if fs::create_dir_all(&dir).is_err() {
-            return;
-        }
-        let mut doc = fs::read_to_string(Self::settings_path())
-            .ok()
+        let mut doc = Self::read_settings_raw()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| Self::default().to_json_value_with_language(lang));
@@ -449,7 +479,7 @@ impl AppSettings {
             obj.insert("language".into(), json!(lang.code()));
         }
         if let Ok(pretty) = serde_json::to_string_pretty(&doc) {
-            let _ = fs::write(Self::settings_path(), pretty);
+            Self::write_settings_raw(&pretty);
         }
     }
 
@@ -550,7 +580,7 @@ impl AppSettings {
     }
 
     pub fn load() -> Self {
-        let Ok(text) = fs::read_to_string(Self::settings_path()) else {
+        let Some(text) = Self::read_settings_raw() else {
             return Self::default();
         };
         let Ok(v) = serde_json::from_str::<Value>(&text) else {
@@ -560,13 +590,9 @@ impl AppSettings {
     }
 
     pub fn save_with_language(&self, lang: UiLang) {
-        let dir = config_dir();
-        if fs::create_dir_all(&dir).is_err() {
-            return;
-        }
         let doc = self.to_json_value_with_language(lang);
         if let Ok(pretty) = serde_json::to_string_pretty(&doc) {
-            let _ = fs::write(Self::settings_path(), pretty);
+            Self::write_settings_raw(&pretty);
         }
     }
 
@@ -577,19 +603,37 @@ impl AppSettings {
     }
 
     pub fn save_autosave(program: &Program) {
-        let dir = config_dir();
-        if fs::create_dir_all(&dir).is_ok() {
-            let _ = fs::write(Self::autosave_path(), program.to_fprg_xml());
+        let xml = program.to_fprg_xml();
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_io::storage_set(WEB_AUTOSAVE_KEY, &xml);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = config_dir();
+            if fs::create_dir_all(&dir).is_ok() {
+                let _ = fs::write(Self::autosave_path(), xml);
+            }
         }
     }
 
     pub fn load_autosave() -> Option<Program> {
+        #[cfg(target_arch = "wasm32")]
+        let text = crate::web_io::storage_get(WEB_AUTOSAVE_KEY)?;
+        #[cfg(not(target_arch = "wasm32"))]
         let text = fs::read_to_string(Self::autosave_path()).ok()?;
         Program::from_fprg_xml(&text).ok()
     }
 
     pub fn clear_autosave() {
-        let _ = fs::remove_file(Self::autosave_path());
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_io::storage_remove(WEB_AUTOSAVE_KEY);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = fs::remove_file(Self::autosave_path());
+        }
     }
 }
 

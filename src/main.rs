@@ -3,19 +3,32 @@ mod codegen;
 mod cpp_import;
 mod eval;
 mod grader;
+#[cfg(not(target_arch = "wasm32"))]
 mod mcp;
 mod model;
 mod settings;
 mod theme;
 mod ui;
+#[cfg(not(target_arch = "wasm32"))]
 mod updater;
+#[cfg(target_arch = "wasm32")]
+mod web_io;
 
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(not(target_arch = "wasm32"))]
 use crate::eval::{Interpreter, StepResult};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::model::{read_text_lossy, Program, VarType};
-use crate::settings::{AppSettings, UiLang};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::settings::AppSettings;
+use crate::settings::UiLang;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn var_type_label(vt: VarType, lang: UiLang) -> &'static str {
     match lang {
         UiLang::It => vt.label_it(),
@@ -23,7 +36,7 @@ fn var_type_label(vt: VarType, lang: UiLang) -> &'static str {
     }
 }
 
-fn parse_explicit_lang(val: &str) -> Option<UiLang> {
+pub(crate) fn parse_explicit_lang(val: &str) -> Option<UiLang> {
     let lower = val.trim().to_ascii_lowercase();
     if lower == "en" || lower.starts_with("en-") || lower.starts_with("en_") || lower == "english" {
         Some(UiLang::En)
@@ -39,6 +52,35 @@ fn parse_explicit_lang(val: &str) -> Option<UiLang> {
     }
 }
 
+/// Parses URL query parameters (`?exam=1&lang=en`) used by the WebAssembly entry point.
+#[allow(dead_code)]
+pub(crate) fn parse_url_query(search: &str) -> (bool, Option<UiLang>) {
+    let trimmed = search.trim().strip_prefix('?').unwrap_or(search.trim());
+    let mut exam_mode = false;
+    let mut lang_override = None;
+    for pair in trimmed.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, val) = match pair.split_once('=') {
+            Some((k, v)) => (k.trim(), v.trim()),
+            None => (pair.trim(), ""),
+        };
+        if key.eq_ignore_ascii_case("exam") {
+            let v = val.to_ascii_lowercase();
+            if v.is_empty() || v == "1" || v == "true" || v == "yes" {
+                exam_mode = true;
+            }
+        } else if key.eq_ignore_ascii_case("lang") {
+            if let Some(parsed) = parse_explicit_lang(val) {
+                lang_override = Some(parsed);
+            }
+        }
+    }
+    (exam_mode, lang_override)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn extract_lang_flag(raw_args: &[String]) -> Result<(Option<UiLang>, Vec<String>), String> {
     let mut lang_override: Option<UiLang> = None;
     let mut clean = Vec::with_capacity(raw_args.len());
@@ -77,6 +119,7 @@ fn extract_lang_flag(raw_args: &[String]) -> Result<(Option<UiLang>, Vec<String>
     Ok((lang_override, clean))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn fmt_points(v: f64) -> String {
     if (v - v.round()).abs() < 1e-6 {
         format!("{:.0}", v.round())
@@ -85,6 +128,7 @@ fn fmt_points(v: f64) -> String {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn load_program_from_file(path: &Path) -> Result<Program, String> {
     let text = read_text_lossy(path)?;
     let ext = path
@@ -104,6 +148,7 @@ fn load_program_from_file(path: &Path) -> Result<Program, String> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run_cli_file(path: &str, lang: UiLang) -> Result<(), String> {
     let program = load_program_from_file(Path::new(path))?;
     let mut interp = Interpreter::start(&program);
@@ -150,6 +195,7 @@ fn run_cli_file(path: &str, lang: UiLang) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run_grade_cli(args: &[String], lang: UiLang) -> Result<(), String> {
     let Some(suite_path) = args.get(2) else {
         return Err(match lang {
@@ -299,6 +345,7 @@ fn run_grade_cli(args: &[String], lang: UiLang) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn print_usage(lang: UiLang) {
     match lang {
         UiLang::It => println!(
@@ -334,6 +381,7 @@ fn print_usage(lang: UiLang) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     updater::cleanup_old_binary();
     let raw_args: Vec<String> = std::env::args().collect();
@@ -435,6 +483,51 @@ fn main() {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast as _;
+
+    console_error_panic_hook::set_once();
+
+    let (exam_mode, lang_override) = web_io::parse_url_params();
+
+    wasm_bindgen_futures::spawn_local(async move {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Some(document) = window.document() else {
+            return;
+        };
+        let Some(canvas_el) = document.get_element_by_id("flowgocraft_canvas") else {
+            web_io::show_loading_error("Missing #flowgocraft_canvas element.");
+            return;
+        };
+        let Ok(canvas) = canvas_el.dyn_into::<web_sys::HtmlCanvasElement>() else {
+            web_io::show_loading_error("#flowgocraft_canvas is not a <canvas> element.");
+            return;
+        };
+
+        let web_options = eframe::WebOptions::default();
+        let start_result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                web_options,
+                Box::new(move |cc| {
+                    Ok(Box::new(ui::FlowApp::new_web(cc, exam_mode, lang_override)))
+                }),
+            )
+            .await;
+
+        match start_result {
+            Ok(()) => web_io::hide_loading_overlay(),
+            Err(err) => {
+                web_io::show_loading_error(&format!("Failed to start FlowgoCraft: {err:?}"));
+            }
+        }
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn normalize_cli_path(raw: &str) -> std::path::PathBuf {
     if let Some(rest) = raw.strip_prefix("file://") {
         let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
@@ -444,6 +537,7 @@ fn normalize_cli_path(raw: &str) -> std::path::PathBuf {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -507,5 +601,24 @@ mod tests {
             .map(String::from)
             .collect();
         assert!(extract_lang_flag(&missing).is_err());
+    }
+
+    #[test]
+    fn parses_web_url_query_params() {
+        assert_eq!(parse_url_query(""), (false, None));
+        assert_eq!(parse_url_query("?exam=1"), (true, None));
+        assert_eq!(
+            parse_url_query("?exam=true&lang=en"),
+            (true, Some(UiLang::En))
+        );
+        assert_eq!(
+            parse_url_query("?lang=it&exam=0"),
+            (false, Some(UiLang::It))
+        );
+        assert_eq!(
+            parse_url_query("?exam&lang=en-US"),
+            (true, Some(UiLang::En))
+        );
+        assert_eq!(parse_url_query("?lang=invalid"), (false, None));
     }
 }

@@ -5,7 +5,7 @@
 <h1 align="center">FlowgoCraft</h1>
 
 <p align="center">
-  A <strong>cross-platform, fast, and open-source</strong> editor and runner for structured flowcharts, written in <strong>Rust</strong> (<code>eframe</code> / <code>egui</code>) and <strong>100% compatible with Flowgorithm v3 <code>.fprg</code> files</strong>.
+  A <strong>cross-platform, fast, and open-source</strong> editor and runner for structured flowcharts, written in <strong>Rust</strong> (<code>eframe</code> / <code>egui</code>) and <strong>100% compatible with Flowgorithm v3 <code>.fprg</code> files</strong> — available natively on Windows, macOS, Linux, and in the browser via <strong>WebAssembly (WASM)</strong>.
 </p>
 
 ---
@@ -35,16 +35,20 @@ Locks code generation, C++ import, built-in examples, AI/MCP server, and network
 
 | Feature | Original Flowgorithm | FlowgoCraft |
 | --- | :---: | :---: |
-| **Native Windows, macOS (Apple Silicon & Intel), and Linux** | Windows only | **All 3 native** |
+| **Native Windows, macOS (Apple Silicon & Intel), Linux & Web (WASM)** | Windows only | **All 3 native + Browser WASM** |
+| **Bilingual UI & CLI (Italian / English)** | Restart required | **Live IT/EN toggle + `--lang`** |
 | **Native 2D Matrices (`mat[i][j]`, `Rows`, `Cols`, Variables grid)** | No | **Yes (100% backward-compatible)** |
+| **Call Stack viewer for functions & recursion** | No | **Yes (inspect any active frame)** |
+| **Canvas drag-and-drop reordering & interactive Minimap** | No | **Yes** |
 | **Modified cell highlighting + Trace Table (CSV)** | No | **Yes** |
-| **Auto-Grader for teachers (GUI + CLI `--grade` with CSV report)** | No | **Yes** |
+| **Auto-Grader v2 (weights, Real tolerance, patterns, CSV & HTML class report)** | No | **Yes (GUI + CLI `--grade`)** |
+| **Extended `.fclr` theme editor (gradients, opacity, SVG gradient export)** | Limited | **Yes (127+ searchable themes)** |
 | **Printable HTML/PDF sheet + 2× HD PNG download for Classroom** | No | **Yes** |
 | **No-admin installation / Portable mode** | No | **Yes** |
 | **`.fprg` XML file compatibility** | Yes | **100% compatible** |
-| **Exam Mode (`--exam`) for in-class tests** | No | **Yes (blocks Codegen, C++, AI/MCP)** |
+| **Exam Mode (`--exam` / `?exam=1`) for in-class tests** | No | **Yes (blocks Codegen, C++, AI/MCP)** |
 | **Import C++ code (`.cpp`) into flowchart** | No | **Yes (including vectors and 2D matrices)** |
-| **Open-source (MIT License) with automatic updates** | No | **Yes** |
+| **Open-source (MIT License) with automatic updates & CI** | No | **Yes** |
 
 > **100% backward compatibility guaranteed**: if a flowchart only uses scalar variables and 1D arrays, the `.fprg` file saved by FlowgoCraft is **identical to the Flowgorithm v3 standard** (no extra XML attributes) and opens seamlessly in the original Flowgorithm.
 
@@ -69,25 +73,34 @@ Download the package for your operating system from the **[GitHub Releases](http
 2. **Full installation** *(icon + app menu + Desktop + `.fprg` file association)*: `./install.sh`.
 3. **Portable mode**: `./flowgocraft`.
 
+### WebAssembly (Browser / GitHub Pages)
+Run FlowgoCraft directly in any modern browser without installation (deployed automatically via `.github/workflows/pages.yml` using `trunk`).
+- Supports URL query parameters: `?lang=en` / `?lang=it` and `?exam=1` (locked Exam Mode).
+- Settings, language, and session autosave persist in browser `localStorage`; opening and saving `.fprg`, `.cpp`, `.fctest.json`, `.svg`, `.html`, and `.csv` files use native browser upload/download.
+
 ---
 
 ## Key Features
 
-- **Structured flowcharts (`Start → End`)**: direct insertion by clicking on arrows, overlap-free automatic tree layout, zoom (`50%–200%`), Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), and Cut/Copy/Paste.
+- **Structured flowcharts (`Start → End`)**: direct insertion by clicking on arrows, **drag-and-drop block reordering**, overlap-free automatic tree layout, **interactive Minimap overlay**, zoom (`50%–200%`), Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), and Cut/Copy/Paste.
+- **Bilingual Italian / English interface & CLI**: switch between **IT** and **EN** on the fly from the menu/status bar (persisted automatically) or pass `--lang it|en` on the command line (or `?lang=it|en` in the browser).
 - **All Flowgorithm statements + 2D Matrices**: `Declare` (`Integer`, `Real`, `String`, `Boolean`, `1D Array`, and **`2D Matrix`**), `Assign`, `Input`, `Output`, `If`, `While`, `Do`, `For`, `Call` and user-defined functions, `Comment`, `Breakpoint` (including conditional), and **Turtle Graphics** (`Forward`, `Turn`, `Home`).
 - **`.fprg` XML format + C++ import (`.cpp`)**: open and save in the official `.fprg` format, direct import of C++ source files (`File → Import C++ code (.cpp)…`, including `int m[r][c]` matrices), and backward compatibility with `.flow`.
-- **Exam Mode (`--exam`)**: built for school computer labs. Disables the code generation window, C++ import, built-in examples, MCP server, and network checks, showing a red **`EXAM MODE`** badge visible at a glance to the teacher.
-- **Auto-Grader / Automated tests (`.fctest.json`)**: available both in the GUI (`Program → Automated Tests (Auto-Grader)…`) and via CLI (`--grade`), allowing teachers to automatically grade all `.fprg` student submissions in a class and export results to CSV.
+- **Exam Mode (`--exam` / `?exam=1`)**: built for school computer labs. Disables the code generation window, C++ import, built-in examples, MCP server, and network checks, showing a red **`EXAM MODE`** badge visible at a glance to the teacher.
+- **Auto-Grader v2 (`.fctest.json`)**: available in both GUI (`Program → Automated Tests (Auto-Grader)…`) and CLI (`--grade`):
+  - Per-test **weights** (points) and weighted percentage scoring.
+  - **`Real` floating-point tolerance**, **exact output matching**, and **wildcard/pattern matching**.
+  - Batch-grade an entire class and export **CSV** (`--csv`) or a standalone weighted **HTML class report** (`--html` and 1-click GUI export).
 - **Interactive panels**:
-  - **Variables Window**: color-coded cards by type with 1D array support, **2D table grid** for matrices, and **real-time highlighting of the last modified cell/variable**.
+  - **Variables & Call Stack Window**: inspect the full **Call Stack** during nested or recursive function calls with per-frame local variables, color-coded cards by type, 1D arrays, **2D table grids** for matrices, and **real-time highlighting of the last modified cell/variable**.
   - **Trace Table (`Trace`)**: automatically records the step-by-step evolution of variables and output, with 1-click **CSV** export.
   - **Console**: speech-bubble or plain-text mode with an integrated input bar.
   - **Code Window**: real-time code generation in **Python, C++, Java, JavaScript, C#, and Pseudocode** with block-synchronized highlighting.
   - **Turtle Graphics**: vector rendering of drawn paths.
-- **Google Classroom export**: clean `.svg` vector export + **printable `.html` sheet** with flowchart, Trace Table, Console, and built-in **Print / Save PDF** and **Download PNG (2× HD)** buttons.
+- **Google Classroom export**: clean `.svg` vector export (including **multi-stop linear gradients** and custom block styles) + **printable `.html` sheet** with flowchart, Trace Table, Console, and built-in **Print / Save PDF** and **Download PNG (2× HD)** buttons.
+- **Extended `.fclr` Theme Editor & 127+ bundled color schemes**: live search and Light/Dark filter, custom Start/End terminator colors, per-block multi-stop gradients, opacity controls, and optional canvas background images (desktop).
 - **Built-in educational examples + Teacher Kit (`examples/`)**: *Even or Odd*, *Sum of the first N numbers*, *Maximum of N numbers*, *Grade Average (1D Array)*, *2D Matrix (3×3 Diagonal)*, and *Turtle Star*.
-- **127+ `.fclr` color schemes** included (with persistent theme selection).
-- **Built-in MCP server (`--mcp`)**: optional, to connect external AI assistants while studying at home (automatically disabled in Exam Mode).
+- **Built-in MCP server (`--mcp`)**: optional desktop stdio server to connect external AI assistants while studying at home (automatically disabled in Exam Mode).
 
 ---
 
@@ -101,8 +114,8 @@ Download the package for your operating system from the **[GitHub Releases](http
 ## Command-Line Usage
 
 ```bash
-# Normal launch (optionally opening a .fprg or .cpp file)
-flowgocraft [example.fprg]
+# Normal launch (optionally opening a .fprg or .cpp file, or forcing IT/EN language)
+flowgocraft [--lang it|en] [example.fprg]
 
 # Launch locked in Exam Mode (ideal for school computer labs)
 flowgocraft --exam [exam_template.fprg]
@@ -110,10 +123,10 @@ flowgocraft --exam [exam_template.fprg]
 # Run a .fprg flowchart or .cpp source from the terminal
 flowgocraft --cli examples/01_somma_n.fprg
 
-# Auto-Grader: automatically grade the entire class and export grades.csv
-flowgocraft --grade examples/01_somma_n.fctest.json examples/01_somma_n.fprg --csv grades.csv
+# Auto-Grader v2: grade an entire class and export CSV and/or weighted HTML report
+flowgocraft --grade examples/01_somma_n.fctest.json submissions/*.fprg --csv grades.csv --html class_report.html
 
-# Batch-validate a folder of .fprg submissions
+# Batch-validate a folder of .fprg / .cpp submissions
 flowgocraft --check submissions/*.fprg
 
 # Start the MCP server over stdio
@@ -126,16 +139,35 @@ flowgocraft --mcp
 
 Requires the stable Rust toolchain (`rustup`).
 
+### Desktop (Windows / macOS / Linux)
 ```bash
 cargo build --release
 ./target/release/flowgocraft
 ```
 
-Tests and quality checks:
+### WebAssembly (Browser via Trunk)
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install trunk
+
+# Local development server at http://127.0.0.1:8080
+trunk serve
+
+# Production bundle (matches GitHub Pages workflow)
+trunk build --release --public-url /FlowgoCraft/
+```
+
+### Tests, Quality Checks & CI
+Every push and pull request runs automated CI (`.github/workflows/ci.yml`) across Ubuntu, Windows, and macOS:
 
 ```bash
-cargo test
+cargo fmt --check
 cargo clippy --all-targets -- -D warnings
+cargo test
+
+# Verify WebAssembly target
+cargo check --target wasm32-unknown-unknown
+cargo clippy --target wasm32-unknown-unknown -- -D warnings
 ```
 
 ---

@@ -1541,14 +1541,20 @@ fn xml_unescape(s: &str) -> String {
     out
 }
 
+/// Decodifica byte di testo gestendo sia UTF-8 che Windows-1252 / Latin-1 (molto comune nei .cpp scolastici).
+pub fn decode_text_lossy(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        s.to_owned()
+    } else {
+        bytes.iter().map(|&b| b as char).collect()
+    }
+}
+
 /// Legge un file di testo gestendo sia UTF-8 che Windows-1252 / Latin-1 (molto comune nei .cpp scolastici).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_text_lossy(path: &std::path::Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if let Ok(s) = String::from_utf8(bytes.clone()) {
-        Ok(s)
-    } else {
-        Ok(bytes.into_iter().map(|b| b as char).collect())
-    }
+    Ok(decode_text_lossy(&bytes))
 }
 
 fn write_stmts_xml(stmts: &[Statement], indent: usize, out: &mut String) {

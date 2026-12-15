@@ -28,12 +28,12 @@ impl FlowApp {
                             ui.close();
                         }
                         if ui.button(t.menu_open).clicked() {
-                            self.open_file();
+                            self.open_file(ctx);
                             ui.close();
                         }
                         if !self.exam_mode {
                             if ui.button(t.menu_import_cpp).clicked() {
-                                self.import_cpp_file();
+                                self.import_cpp_file(ctx);
                                 ui.close();
                             }
                             ui.menu_button(t.menu_examples, |ui| {
@@ -105,9 +105,12 @@ impl FlowApp {
                             self.export_html_report();
                             ui.close();
                         }
-                        ui.separator();
-                        if ui.button(t.menu_exit).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            ui.separator();
+                            if ui.button(t.menu_exit).clicked() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
                         }
                     });
 
@@ -346,6 +349,7 @@ impl FlowApp {
                             self.show_help = true;
                             ui.close();
                         }
+                        #[cfg(not(target_arch = "wasm32"))]
                         if !self.exam_mode && ui.button(t.menu_check_updates).clicked() {
                             self.start_update_check(true);
                             ui.close();
@@ -354,6 +358,7 @@ impl FlowApp {
                             self.show_about = true;
                             ui.close();
                         }
+                        #[cfg(not(target_arch = "wasm32"))]
                         if !self.exam_mode {
                             ui.separator();
                             if ui.button(t.menu_mcp_ai).clicked() {
@@ -364,6 +369,7 @@ impl FlowApp {
                     });
 
                     // Sezione dedicata Aggiornamenti collegata a GitHub (nascosta in Modalità Verifica)
+                    #[cfg(not(target_arch = "wasm32"))]
                     if !self.exam_mode {
                         let update_btn_text = if let Some(info) = &self.available_update {
                             egui::RichText::new(lang.fmt_update_menu_badge(&info.version))
@@ -400,7 +406,7 @@ impl FlowApp {
                 // Riga 2: Barra degli strumenti standard con icone vettoriali fedeli
                 ui.horizontal(|ui| {
                     if icon_button(ui, t.tb_open, false, draw_icon_open).clicked() {
-                        self.open_file();
+                        self.open_file(ctx);
                     }
                     if icon_button(ui, t.tb_save, false, draw_icon_save).clicked() {
                         self.save_file(false);
@@ -613,6 +619,7 @@ impl FlowApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&self.status).small());
+                    #[cfg(not(target_arch = "wasm32"))]
                     if !self.exam_mode {
                         if let Some(info) = self.available_update.clone() {
                             if ui

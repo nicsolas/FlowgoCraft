@@ -364,6 +364,20 @@ pub struct Interpreter {
     sync_call_depth: usize,
 }
 
+fn rng_seed() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now().to_bits() ^ 0x5EED_CAFE_1234_5678
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x5EED_CAFE_1234_5678)
+    }
+}
+
 impl Interpreter {
     pub fn start(program: &Program) -> Self {
         let main_body = program
@@ -376,10 +390,7 @@ impl Interpreter {
             .first()
             .map(|f| f.name.clone())
             .unwrap_or_else(|| "Main".into());
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x5EED_CAFE_1234_5678);
+        let seed = rng_seed();
         Self {
             call_stack: vec![StackFrame::new(main_name, 0)],
             exec_stack: vec![ExecFrame::Block {
