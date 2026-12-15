@@ -171,8 +171,25 @@ impl FlowApp {
                                             .selectable_label(is_editing, t.grader_options_btn)
                                             .clicked()
                                         {
-                                            self.grader_editing_opts =
-                                                if is_editing { None } else { Some(idx) };
+                                            if is_editing {
+                                                self.grader_editing_opts = None;
+                                                self.grader_edit_tol.clear();
+                                                self.grader_edit_pattern.clear();
+                                                self.grader_edit_exact.clear();
+                                            } else {
+                                                let cur = self.grader_suite.case_options(idx);
+                                                self.grader_edit_tol = cur
+                                                    .numeric_tolerance
+                                                    .map(|v| v.to_string())
+                                                    .unwrap_or_default();
+                                                self.grader_edit_pattern =
+                                                    cur.expected_pattern.unwrap_or_default();
+                                                self.grader_edit_exact = cur
+                                                    .expected_exact
+                                                    .map(|s| s.replace('\n', "\\n"))
+                                                    .unwrap_or_default();
+                                                self.grader_editing_opts = Some(idx);
+                                            }
                                         }
                                     },
                                 );
@@ -205,19 +222,17 @@ impl FlowApp {
                                             }
                                             ui.add_space(8.0);
                                             ui.label(egui::RichText::new(t.grader_tol_lbl).small());
-                                            let mut tol_str = case_opts
-                                                .numeric_tolerance
-                                                .map(|v| v.to_string())
-                                                .unwrap_or_default();
                                             if ui
                                                 .add(
-                                                    egui::TextEdit::singleline(&mut tol_str)
-                                                        .desired_width(68.0)
-                                                        .hint_text(t.grader_tol_hint),
+                                                    egui::TextEdit::singleline(
+                                                        &mut self.grader_edit_tol,
+                                                    )
+                                                    .desired_width(68.0)
+                                                    .hint_text(t.grader_tol_hint),
                                                 )
                                                 .changed()
                                             {
-                                                let trimmed = tol_str.trim();
+                                                let trimmed = self.grader_edit_tol.trim();
                                                 if trimmed.is_empty() {
                                                     case_opts.numeric_tolerance = None;
                                                     opts_changed = true;
@@ -232,20 +247,20 @@ impl FlowApp {
                                             ui.label(
                                                 egui::RichText::new(t.grader_pattern_lbl).small(),
                                             );
-                                            let mut pat_str = case_opts
-                                                .expected_pattern
-                                                .clone()
-                                                .unwrap_or_default();
                                             if ui
                                                 .add(
-                                                    egui::TextEdit::singleline(&mut pat_str)
-                                                        .desired_width(150.0)
-                                                        .hint_text(t.grader_pattern_hint),
+                                                    egui::TextEdit::singleline(
+                                                        &mut self.grader_edit_pattern,
+                                                    )
+                                                    .desired_width(150.0)
+                                                    .hint_text(t.grader_pattern_hint),
                                                 )
                                                 .changed()
                                             {
-                                                case_opts.expected_pattern =
-                                                    parse_optional_text(&pat_str, false);
+                                                case_opts.expected_pattern = parse_optional_text(
+                                                    &self.grader_edit_pattern,
+                                                    false,
+                                                );
                                                 opts_changed = true;
                                             }
                                         });
@@ -253,21 +268,20 @@ impl FlowApp {
                                             ui.label(
                                                 egui::RichText::new(t.grader_exact_lbl).small(),
                                             );
-                                            let mut exact_str = case_opts
-                                                .expected_exact
-                                                .as_deref()
-                                                .map(|s| s.replace('\n', "\\n"))
-                                                .unwrap_or_default();
                                             if ui
                                                 .add(
-                                                    egui::TextEdit::singleline(&mut exact_str)
-                                                        .desired_width(420.0)
-                                                        .hint_text(t.grader_exact_hint),
+                                                    egui::TextEdit::singleline(
+                                                        &mut self.grader_edit_exact,
+                                                    )
+                                                    .desired_width(420.0)
+                                                    .hint_text(t.grader_exact_hint),
                                                 )
                                                 .changed()
                                             {
-                                                case_opts.expected_exact =
-                                                    parse_optional_text(&exact_str, true);
+                                                case_opts.expected_exact = parse_optional_text(
+                                                    &self.grader_edit_exact,
+                                                    true,
+                                                );
                                                 opts_changed = true;
                                             }
                                         });
@@ -451,6 +465,9 @@ impl FlowApp {
             self.grader_suite.remove_case(idx);
             if self.grader_editing_opts == Some(idx) {
                 self.grader_editing_opts = None;
+                self.grader_edit_tol.clear();
+                self.grader_edit_pattern.clear();
+                self.grader_edit_exact.clear();
             } else if let Some(ed) = self.grader_editing_opts {
                 if ed > idx {
                     self.grader_editing_opts = Some(ed - 1);
@@ -468,6 +485,9 @@ impl FlowApp {
                         self.grader_suite = suite;
                         self.grader_report = None;
                         self.grader_editing_opts = None;
+                        self.grader_edit_tol.clear();
+                        self.grader_edit_pattern.clear();
+                        self.grader_edit_exact.clear();
                         self.status = t.status_suite_loaded.into();
                     }
                     Err(e) => self.status = lang.fmt_grader_load_error(&e),

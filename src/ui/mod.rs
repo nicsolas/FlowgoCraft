@@ -225,6 +225,9 @@ pub struct FlowApp {
     pub(crate) grader_new_exact: String,
     pub(crate) grader_new_pattern: String,
     pub(crate) grader_editing_opts: Option<usize>,
+    pub(crate) grader_edit_tol: String,
+    pub(crate) grader_edit_pattern: String,
+    pub(crate) grader_edit_exact: String,
 
     // Auto-updater GitHub
     pub(crate) auto_check_updates: bool,
@@ -339,6 +342,9 @@ impl FlowApp {
             grader_new_exact: String::new(),
             grader_new_pattern: String::new(),
             grader_editing_opts: None,
+            grader_edit_tol: String::new(),
+            grader_edit_pattern: String::new(),
+            grader_edit_exact: String::new(),
             auto_check_updates: saved.auto_check_updates,
             update_rx: None,
             available_update: None,
