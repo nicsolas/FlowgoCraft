@@ -1,3 +1,4 @@
+mod analyzer;
 mod canvas;
 mod codegen;
 mod cpp_import;
@@ -7,6 +8,7 @@ mod grader;
 mod mcp;
 mod model;
 mod settings;
+mod share;
 mod theme;
 mod ui;
 #[cfg(not(target_arch = "wasm32"))]
