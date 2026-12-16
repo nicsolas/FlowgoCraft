@@ -14,7 +14,7 @@ jobs:
     name: Build Linux (x86_64)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -35,7 +35,7 @@ jobs:
           cp README.md LICENSE dist/flowgocraft-linux-x86_64/
           chmod +x dist/flowgocraft-linux-x86_64/flowgocraft dist/flowgocraft-linux-x86_64/install.sh
           tar -C dist -czf flowgocraft-linux-x86_64.tar.gz flowgocraft-linux-x86_64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-x86_64
           path: flowgocraft-linux-x86_64.tar.gz
@@ -44,7 +44,7 @@ jobs:
     name: Build Windows (x86_64)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
@@ -61,7 +61,7 @@ jobs:
           Copy-Item README.md dist\flowgocraft-windows-x86_64\README.md
           Copy-Item LICENSE dist\flowgocraft-windows-x86_64\LICENSE
           Compress-Archive -Path dist\flowgocraft-windows-x86_64\* -DestinationPath flowgocraft-windows-x86_64.zip -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-x86_64
           path: flowgocraft-windows-x86_64.zip
@@ -70,7 +70,7 @@ jobs:
     name: Build macOS (Apple Silicon + Intel)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -93,11 +93,11 @@ jobs:
             chmod +x "dist/${PKG}/flowgocraft" "dist/${PKG}/install.sh"
             tar -C dist -czf "${PKG}.tar.gz" "${PKG}"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-aarch64
           path: flowgocraft-macos-aarch64.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-x86_64
           path: flowgocraft-macos-x86_64.tar.gz
@@ -108,12 +108,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
       - name: Create Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: FlowgoCraft ${{ github.ref_name }}

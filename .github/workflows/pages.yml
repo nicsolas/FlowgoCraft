@@ -9,6 +9,9 @@ on:
       - "Cargo.toml"
       - "index.html"
       - "Trunk.toml"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - "packaging/icon.png"
   workflow_dispatch:
 
 permissions:
@@ -30,7 +33,7 @@ jobs:
     outputs:
       has_index: ${{ steps.check.outputs.has_index }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check for index.html
         id: check
         run: |
@@ -58,7 +61,7 @@ jobs:
         run: trunk build --release --public-url /FlowgoCraft/
       - name: Upload Pages artifact
         if: steps.check.outputs.has_index == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
@@ -73,4 +76,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
