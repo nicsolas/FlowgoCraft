@@ -493,11 +493,14 @@ impl AppSettings {
             .and_then(Value::as_str)
             .unwrap_or("Python")
         {
+            "C" => CodeLang::C,
             "C++" => CodeLang::Cpp,
             "Java" => CodeLang::Java,
             "JavaScript" => CodeLang::JavaScript,
             "C#" => CodeLang::CSharp,
-            "Pseudocodice" => CodeLang::Pseudocode,
+            "Rust" => CodeLang::Rust,
+            "Go" => CodeLang::Go,
+            "Pseudocodice" | "Pseudocode" => CodeLang::Pseudocode,
             _ => CodeLang::Python,
         };
         Self {
@@ -746,5 +749,23 @@ mod tests {
         assert!((target.bg_opacity - 0.60).abs() < 0.01);
         assert_eq!(target.style_assign, p.style_assign);
         assert_eq!(target.style_end, p.style_end);
+    }
+
+    #[test]
+    fn roundtrips_c_rust_go_code_langs() {
+        for lang in [
+            CodeLang::C,
+            CodeLang::Rust,
+            CodeLang::Go,
+            CodeLang::Pseudocode,
+        ] {
+            let s = AppSettings {
+                code_lang: lang,
+                ..AppSettings::default()
+            };
+            let v = s.to_json_value_with_language(UiLang::En);
+            let parsed = AppSettings::from_json_value(&v);
+            assert_eq!(parsed.code_lang, lang);
+        }
     }
 }

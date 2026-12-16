@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use crate::model::{ForDirection, Function, Program, Statement, StmtKind, TurnDirection, VarType};
+use crate::model::{
+    FileMode, ForDirection, Function, Program, Statement, StmtKind, TurnDirection, VarType,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CodeLang {
@@ -215,12 +217,37 @@ fn stmts_have_io(stmts: &[Statement]) -> bool {
     })
 }
 
+fn stmts_have_file_io(stmts: &[Statement]) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        StmtKind::Open { .. }
+        | StmtKind::Read { .. }
+        | StmtKind::Write { .. }
+        | StmtKind::Close => true,
+        StmtKind::If {
+            true_branch,
+            false_branch,
+            ..
+        } => stmts_have_file_io(true_branch) || stmts_have_file_io(false_branch),
+        StmtKind::While { body, .. } | StmtKind::Do { body, .. } | StmtKind::For { body, .. } => {
+            stmts_have_file_io(body)
+        }
+        _ => false,
+    })
+}
+
 fn program_has_input(program: &Program) -> bool {
     program.functions.iter().any(|f| stmts_have_input(&f.body))
 }
 
 fn program_has_io(program: &Program) -> bool {
     program.functions.iter().any(|f| stmts_have_io(&f.body))
+}
+
+fn program_has_file_io(program: &Program) -> bool {
+    program
+        .functions
+        .iter()
+        .any(|f| stmts_have_file_io(&f.body))
 }
 
 pub fn generate_code(program: &Program, lang: CodeLang) -> Vec<CodeLine> {
@@ -250,6 +277,9 @@ pub fn generate_code(program: &Program, lang: CodeLang) -> Vec<CodeLine> {
         }
         CodeLang::Cpp => {
             push(&mut lines, "#include <iostream>", None, CodeTone::Plain);
+            if program_has_file_io(program) {
+                push(&mut lines, "#include <fstream>", None, CodeTone::Plain);
+            }
             push(&mut lines, "#include <string>", None, CodeTone::Plain);
             push(&mut lines, "#include <cmath>", None, CodeTone::Plain);
             push(&mut lines, "using namespace std;", None, CodeTone::Plain);
@@ -257,6 +287,9 @@ pub fn generate_code(program: &Program, lang: CodeLang) -> Vec<CodeLine> {
         }
         CodeLang::Java => {
             push(&mut lines, "import java.util.*;", None, CodeTone::Plain);
+            if program_has_file_io(program) {
+                push(&mut lines, "import java.io.*;", None, CodeTone::Plain);
+            }
             push(&mut lines, "", None, CodeTone::Plain);
             push(&mut lines, "public class Program {", None, CodeTone::Plain);
             push(
@@ -269,13 +302,29 @@ pub fn generate_code(program: &Program, lang: CodeLang) -> Vec<CodeLine> {
         }
         CodeLang::CSharp => {
             push(&mut lines, "using System;", None, CodeTone::Plain);
+            if program_has_file_io(program) {
+                push(&mut lines, "using System.IO;", None, CodeTone::Plain);
+            }
             push(&mut lines, "", None, CodeTone::Plain);
             push(&mut lines, "public class Program {", None, CodeTone::Plain);
         }
         CodeLang::Rust => {
-            if program_has_input(program) {
+            let has_input = program_has_input(program);
+            let has_file_io = program_has_file_io(program);
+            if has_file_io {
+                push(&mut lines, "use std::fs::File;", None, CodeTone::Plain);
+                push(
+                    &mut lines,
+                    "use std::io::{self, BufRead, BufReader, Write};",
+                    None,
+                    CodeTone::Plain,
+                );
+                push(&mut lines, "", None, CodeTone::Plain);
+            } else if has_input {
                 push(&mut lines, "use std::io;", None, CodeTone::Plain);
                 push(&mut lines, "", None, CodeTone::Plain);
+            }
+            if has_input {
                 push(
                     &mut lines,
                     "fn read_line() -> String {",
@@ -307,7 +356,15 @@ pub fn generate_code(program: &Program, lang: CodeLang) -> Vec<CodeLine> {
         CodeLang::Go => {
             push(&mut lines, "package main", None, CodeTone::Plain);
             push(&mut lines, "", None, CodeTone::Plain);
-            if program_has_io(program) {
+            let has_io = program_has_io(program);
+            let has_file_io = program_has_file_io(program);
+            if has_file_io {
+                push(&mut lines, "import (", None, CodeTone::Plain);
+                push(&mut lines, "    \"fmt\"", None, CodeTone::Plain);
+                push(&mut lines, "    \"os\"", None, CodeTone::Plain);
+                push(&mut lines, ")", None, CodeTone::Plain);
+                push(&mut lines, "", None, CodeTone::Plain);
+            } else if has_io {
                 push(&mut lines, "import \"fmt\"", None, CodeTone::Plain);
                 push(&mut lines, "", None, CodeTone::Plain);
             }
@@ -1276,6 +1333,168 @@ fn emit_stmts(
                 let line = match lang {
                     CodeLang::C | CodeLang::Rust | CodeLang::Go => format!("{pad}// turtle.home()"),
                     _ => format!("{pad}turtle.home()"),
+                };
+                push(lines, line, id, CodeTone::Call);
+            }
+            StmtKind::Open { expression, mode } => {
+                let expr = translate_expr_with_env(expression, lang, env);
+                let is_write = *mode == FileMode::Write;
+                let tone = if is_write {
+                    CodeTone::Output
+                } else {
+                    CodeTone::Input
+                };
+                let line = match lang {
+                    CodeLang::Python => {
+                        let m = if is_write { "w" } else { "r" };
+                        format!("{pad}file = open({expr}, \"{m}\")")
+                    }
+                    CodeLang::C => {
+                        let m = if is_write { "w" } else { "r" };
+                        format!("{pad}FILE *file = fopen({expr}, \"{m}\");")
+                    }
+                    CodeLang::Cpp => {
+                        if is_write {
+                            format!("{pad}ofstream file({expr});")
+                        } else {
+                            format!("{pad}ifstream file({expr});")
+                        }
+                    }
+                    CodeLang::Java => {
+                        if is_write {
+                            format!(
+                                "{pad}PrintWriter file = new PrintWriter(new FileWriter({expr}));"
+                            )
+                        } else {
+                            format!("{pad}Scanner file = new Scanner(new File({expr}));")
+                        }
+                    }
+                    CodeLang::JavaScript => {
+                        if is_write {
+                            format!("{pad}let file = []; // open {expr} for write")
+                        } else {
+                            format!(
+                                "{pad}let file = fs.readFileSync({expr}, \"utf8\").split(/\\r?\\n/);"
+                            )
+                        }
+                    }
+                    CodeLang::CSharp => {
+                        if is_write {
+                            format!("{pad}StreamWriter file = new StreamWriter({expr});")
+                        } else {
+                            format!("{pad}StreamReader file = new StreamReader({expr});")
+                        }
+                    }
+                    CodeLang::Rust => {
+                        if is_write {
+                            format!(
+                                "{pad}let mut file = File::create({expr}).expect(\"create error\");"
+                            )
+                        } else {
+                            format!(
+                                "{pad}let mut file = BufReader::new(File::open({expr}).expect(\"open error\"));"
+                            )
+                        }
+                    }
+                    CodeLang::Go => {
+                        if is_write {
+                            format!("{pad}file, _ := os.Create({expr})")
+                        } else {
+                            format!("{pad}file, _ := os.Open({expr})")
+                        }
+                    }
+                    CodeLang::Pseudocode => {
+                        let m = if is_write { "scrittura" } else { "lettura" };
+                        format!("{pad}Apri {expr} in {m}")
+                    }
+                };
+                push(lines, line, id, tone);
+            }
+            StmtKind::Read { variable } => {
+                let raw_var = variable.trim();
+                let var = if lang == CodeLang::Rust {
+                    rust_cast_indices(raw_var)
+                } else {
+                    raw_var.to_string()
+                };
+                let vt = base_ident(raw_var)
+                    .and_then(|b| env.get(b))
+                    .map(|i| i.var_type);
+                let line = match lang {
+                    CodeLang::Python => match vt {
+                        Some(VarType::Integer) => format!("{pad}{var} = int(file.readline())"),
+                        Some(VarType::Real) => format!("{pad}{var} = float(file.readline())"),
+                        _ => format!("{pad}{var} = file.readline().rstrip(\"\\n\")"),
+                    },
+                    CodeLang::C => match vt {
+                        Some(VarType::Integer) => format!("{pad}fscanf(file, \"%d\", &{var});"),
+                        Some(VarType::Real) => format!("{pad}fscanf(file, \"%lf\", &{var});"),
+                        Some(VarType::Boolean) => format!("{pad}fscanf(file, \"%d\", (int*)&{var});"),
+                        _ => format!("{pad}fgets({var}, sizeof({var}), file);"),
+                    },
+                    CodeLang::Cpp => match vt {
+                        Some(VarType::String) => format!("{pad}getline(file, {var});"),
+                        _ => format!("{pad}file >> {var};"),
+                    },
+                    CodeLang::Java => match vt {
+                        Some(VarType::Integer) => format!("{pad}{var} = file.nextInt();"),
+                        Some(VarType::Real) => format!("{pad}{var} = file.nextDouble();"),
+                        Some(VarType::Boolean) => format!("{pad}{var} = file.nextBoolean();"),
+                        _ => format!("{pad}{var} = file.nextLine();"),
+                    },
+                    CodeLang::JavaScript => format!("{pad}{var} = file.shift();"),
+                    CodeLang::CSharp => match vt {
+                        Some(VarType::Integer) => {
+                            format!("{pad}{var} = int.Parse(file.ReadLine());")
+                        }
+                        Some(VarType::Real) => {
+                            format!("{pad}{var} = double.Parse(file.ReadLine());")
+                        }
+                        Some(VarType::Boolean) => {
+                            format!("{pad}{var} = bool.Parse(file.ReadLine());")
+                        }
+                        _ => format!("{pad}{var} = file.ReadLine();"),
+                    },
+                    CodeLang::Rust => match vt {
+                        Some(VarType::String) | None => format!(
+                            "{pad}{{ let mut _l = String::new(); file.read_line(&mut _l).expect(\"read error\"); {var} = _l.trim_end().to_string(); }}"
+                        ),
+                        Some(_) => format!(
+                            "{pad}{{ let mut _l = String::new(); file.read_line(&mut _l).expect(\"read error\"); {var} = _l.trim().parse().expect(\"parse error\"); }}"
+                        ),
+                    },
+                    CodeLang::Go => format!("{pad}fmt.Fscanln(file, &{var})"),
+                    CodeLang::Pseudocode => format!("{pad}Leggi da file {var}"),
+                };
+                push(lines, line, id, CodeTone::Input);
+            }
+            StmtKind::Write { expression } => {
+                let expr = translate_expr_with_env(expression, lang, env);
+                let line = match lang {
+                    CodeLang::Python => format!("{pad}file.write(str({expr}) + \"\\n\")"),
+                    CodeLang::C => format!("{pad}fprintf(file, \"%s\\n\", {expr});"),
+                    CodeLang::Cpp => format!("{pad}file << {expr} << endl;"),
+                    CodeLang::Java => format!("{pad}file.println({expr});"),
+                    CodeLang::JavaScript => format!("{pad}file.push(String({expr}));"),
+                    CodeLang::CSharp => format!("{pad}file.WriteLine({expr});"),
+                    CodeLang::Rust => {
+                        format!("{pad}writeln!(file, \"{{}}\", {expr}).expect(\"write error\");")
+                    }
+                    CodeLang::Go => format!("{pad}fmt.Fprintln(file, {expr})"),
+                    CodeLang::Pseudocode => format!("{pad}Scrivi su file {expr}"),
+                };
+                push(lines, line, id, CodeTone::Output);
+            }
+            StmtKind::Close => {
+                let line = match lang {
+                    CodeLang::Python => format!("{pad}file.close()"),
+                    CodeLang::C => format!("{pad}fclose(file);"),
+                    CodeLang::Cpp | CodeLang::Java => format!("{pad}file.close();"),
+                    CodeLang::JavaScript => format!("{pad}// close file"),
+                    CodeLang::CSharp => format!("{pad}file.Close();"),
+                    CodeLang::Rust => format!("{pad}drop(file);"),
+                    CodeLang::Go => format!("{pad}file.Close()"),
+                    CodeLang::Pseudocode => format!("{pad}Chiudi file"),
                 };
                 push(lines, line, id, CodeTone::Call);
             }
@@ -2297,5 +2516,77 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn generates_file_io_in_all_nine_languages() {
+        let mut prog = Program::new();
+        let d_id = prog.alloc_id();
+        let ow_id = prog.alloc_id();
+        let w_id = prog.alloc_id();
+        let c1_id = prog.alloc_id();
+        let or_id = prog.alloc_id();
+        let r_id = prog.alloc_id();
+        let c2_id = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_id,
+                StmtKind::Declare {
+                    names: vec!["riga".into()],
+                    var_type: VarType::String,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                ow_id,
+                StmtKind::Open {
+                    expression: "\"dati.txt\"".into(),
+                    mode: FileMode::Write,
+                },
+            ),
+            Statement::new(
+                w_id,
+                StmtKind::Write {
+                    expression: "\"ciao\"".into(),
+                },
+            ),
+            Statement::new(c1_id, StmtKind::Close),
+            Statement::new(
+                or_id,
+                StmtKind::Open {
+                    expression: "\"dati.txt\"".into(),
+                    mode: FileMode::Read,
+                },
+            ),
+            Statement::new(
+                r_id,
+                StmtKind::Read {
+                    variable: "riga".into(),
+                },
+            ),
+            Statement::new(c2_id, StmtKind::Close),
+        ];
+
+        for lang in CodeLang::ALL {
+            let lines = generate_code(&prog, lang);
+            for sid in [d_id, ow_id, w_id, c1_id, or_id, r_id, c2_id] {
+                assert!(
+                    lines.iter().any(|l| l.stmt_id == Some(sid)),
+                    "File I/O stmt_id {sid} missing in {lang:?}"
+                );
+            }
+            let code = joined_code(&prog, lang);
+            assert!(code.contains("dati.txt"), "filename missing in {lang:?}");
+        }
+        assert!(joined_code(&prog, CodeLang::Python).contains("open(\"dati.txt\", \"w\")"));
+        assert!(joined_code(&prog, CodeLang::C).contains("fopen(\"dati.txt\", \"w\")"));
+        assert!(joined_code(&prog, CodeLang::Cpp).contains("#include <fstream>"));
+        assert!(joined_code(&prog, CodeLang::Java).contains("import java.io.*;"));
+        assert!(joined_code(&prog, CodeLang::CSharp).contains("using System.IO;"));
+        assert!(joined_code(&prog, CodeLang::Rust).contains("use std::fs::File;"));
+        assert!(joined_code(&prog, CodeLang::Go).contains("\"os\""));
+        assert!(joined_code(&prog, CodeLang::Pseudocode).contains("Chiudi file"));
     }
 }

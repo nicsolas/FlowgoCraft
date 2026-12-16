@@ -562,7 +562,7 @@ impl<'a> FuncAnalyzer<'a> {
                     }
                 }
             }
-            StmtKind::Comment { .. } | StmtKind::TurtleHome => {}
+            StmtKind::Comment { .. } | StmtKind::TurtleHome | StmtKind::Close => {}
             StmtKind::Breakpoint { condition } => {
                 self.check_expression(condition, stmt.id, &mut reported_vars);
             }
@@ -571,6 +571,12 @@ impl<'a> FuncAnalyzer<'a> {
             }
             StmtKind::TurtleTurn { angle, .. } => {
                 self.check_expression(angle, stmt.id, &mut reported_vars);
+            }
+            StmtKind::Open { expression, .. } | StmtKind::Write { expression } => {
+                self.check_expression(expression, stmt.id, &mut reported_vars);
+            }
+            StmtKind::Read { variable } => {
+                self.check_expression(variable, stmt.id, &mut reported_vars);
             }
         }
     }
@@ -595,6 +601,7 @@ fn is_builtin_constant(lower: &str) -> bool {
 
 fn builtin_arity(lower: &str) -> Option<usize> {
     match lower {
+        "eof" => Some(0),
         "abs" | "sqrt" | "sin" | "cos" | "tan" | "arcsin" | "arccos" | "arctan" | "int" | "ln"
         | "log" | "log10" | "sgn" | "len" | "tochar" | "tocode" | "tointeger" | "toreal"
         | "tostring" | "random" | "size" | "rows" | "righe" | "cols" | "colonne" => Some(1),
@@ -940,10 +947,13 @@ fn stmt_matches_query(stmt: &Statement, needle_lower: &str) -> bool {
             variable.to_lowercase().contains(needle_lower)
                 || expression.to_lowercase().contains(needle_lower)
         }
-        StmtKind::Input { variable } => variable.to_lowercase().contains(needle_lower),
-        StmtKind::Output { expression, .. } | StmtKind::Call { expression } => {
-            expression.to_lowercase().contains(needle_lower)
+        StmtKind::Input { variable } | StmtKind::Read { variable } => {
+            variable.to_lowercase().contains(needle_lower)
         }
+        StmtKind::Output { expression, .. }
+        | StmtKind::Call { expression }
+        | StmtKind::Open { expression, .. }
+        | StmtKind::Write { expression } => expression.to_lowercase().contains(needle_lower),
         StmtKind::If { condition, .. }
         | StmtKind::While { condition, .. }
         | StmtKind::Do { condition, .. }
@@ -963,7 +973,7 @@ fn stmt_matches_query(stmt: &Statement, needle_lower: &str) -> bool {
         StmtKind::Comment { text } => text.to_lowercase().contains(needle_lower),
         StmtKind::TurtleForward { distance, .. } => distance.to_lowercase().contains(needle_lower),
         StmtKind::TurtleTurn { angle, .. } => angle.to_lowercase().contains(needle_lower),
-        StmtKind::TurtleHome => false,
+        StmtKind::TurtleHome | StmtKind::Close => false,
     }
 }
 
@@ -1026,10 +1036,13 @@ fn rename_in_stmts(stmts: &mut [Statement], old_name: &str, new_name: &str) -> u
                 total += replace_ident_in_place(variable, old_name, new_name);
                 total += replace_ident_in_place(expression, old_name, new_name);
             }
-            StmtKind::Input { variable } => {
+            StmtKind::Input { variable } | StmtKind::Read { variable } => {
                 total += replace_ident_in_place(variable, old_name, new_name);
             }
-            StmtKind::Output { expression, .. } | StmtKind::Call { expression } => {
+            StmtKind::Output { expression, .. }
+            | StmtKind::Call { expression }
+            | StmtKind::Open { expression, .. }
+            | StmtKind::Write { expression } => {
                 total += replace_ident_in_place(expression, old_name, new_name);
             }
             StmtKind::If {
@@ -1059,7 +1072,7 @@ fn rename_in_stmts(stmts: &mut [Statement], old_name: &str, new_name: &str) -> u
                 total += replace_ident_in_place(step, old_name, new_name);
                 total += rename_in_stmts(body, old_name, new_name);
             }
-            StmtKind::Comment { .. } | StmtKind::TurtleHome => {}
+            StmtKind::Comment { .. } | StmtKind::TurtleHome | StmtKind::Close => {}
             StmtKind::Breakpoint { condition } => {
                 total += replace_ident_in_place(condition, old_name, new_name);
             }
@@ -1750,5 +1763,82 @@ mod tests {
         )];
         let diags = analyze_program(&prog);
         assert!(diags.is_empty(), "Unexpected diagnostics: {diags:#?}");
+    }
+
+    #[test]
+    fn analyzes_searches_and_renames_file_io_with_eof_builtin() {
+        use crate::model::FileMode;
+
+        let mut prog = Program::new();
+        let d_id = prog.alloc_id();
+        let a_id = prog.alloc_id();
+        let o_id = prog.alloc_id();
+        let w_id = prog.alloc_id();
+        let r_id = prog.alloc_id();
+        let wr_id = prog.alloc_id();
+        let c_id = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_id,
+                StmtKind::Declare {
+                    names: vec!["percorso".into(), "riga".into()],
+                    var_type: VarType::String,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                a_id,
+                StmtKind::Assign {
+                    variable: "percorso".into(),
+                    expression: "\"dati.txt\"".into(),
+                },
+            ),
+            Statement::new(
+                o_id,
+                StmtKind::Open {
+                    expression: "percorso".into(),
+                    mode: FileMode::Read,
+                },
+            ),
+            Statement::new(
+                w_id,
+                StmtKind::While {
+                    condition: "!EOF()".into(),
+                    body: vec![
+                        Statement::new(
+                            r_id,
+                            StmtKind::Read {
+                                variable: "riga".into(),
+                            },
+                        ),
+                        Statement::new(
+                            wr_id,
+                            StmtKind::Write {
+                                expression: "riga".into(),
+                            },
+                        ),
+                    ],
+                },
+            ),
+            Statement::new(c_id, StmtKind::Close),
+        ];
+
+        // EOF() is recognized as a 0-arg builtin; all variables declared & used
+        let diags = analyze_program(&prog);
+        assert!(
+            diags.is_empty(),
+            "Unexpected diagnostics for File I/O: {diags:#?}"
+        );
+
+        // Search finds File I/O statements
+        let hits = search_blocks(&prog, "percorso");
+        assert!(hits.iter().any(|h| h.stmt_id == o_id));
+
+        // Safe rename renames `riga` inside Read and Write
+        let count = rename_variable_in_function(&mut prog.functions[0], "riga", "linea").unwrap();
+        assert_eq!(count, 3); // Declare + Read + Write
+        assert!(analyze_program(&prog).is_empty());
     }
 }

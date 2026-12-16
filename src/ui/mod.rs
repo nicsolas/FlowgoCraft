@@ -6,8 +6,10 @@ mod panels;
 mod theme_ui;
 mod toolbar;
 
+use crate::analyzer::{analyze_program, DiagSeverity, Diagnostic};
 use crate::canvas::{
-    apply_block_move, draw_minimap, render_flowchart_interactive, CanvasAction, CanvasDragState,
+    apply_block_move, compute_zoom_to_fit, draw_minimap, render_flowchart_with_overlays,
+    CanvasAction, CanvasDragState, CanvasOverlayOptions,
 };
 use crate::codegen::CodeLang;
 use crate::cpp_import::import_cpp;
@@ -18,7 +20,9 @@ use crate::model::decode_text_lossy;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::model::read_text_lossy;
 use crate::model::{InsertLocation, Parameter, Program, Statement, StmtKind, VarType};
+use crate::py_import::import_python;
 use crate::settings::{AppSettings, CustomPaletteColors, UiLang};
+use crate::share::build_share_url;
 use crate::theme::{load_all_palettes, BlockStyleKind, Palette};
 use crate::ui::i18n::Lang;
 use crate::ui::theme_ui::ThemeBrightnessFilter;
@@ -26,6 +30,7 @@ use crate::ui::theme_ui::ThemeBrightnessFilter;
 use crate::updater::{self, ReleaseInfo};
 use crate::CURRENT_VERSION;
 use eframe::egui::{self, Pos2, Rect, Vec2};
+use std::collections::{BTreeMap, HashMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,6 +75,7 @@ pub(crate) enum RightPanelTab {
     Trace,
     Code,
     Turtle,
+    Problems,
 }
 
 #[derive(Clone, Debug)]
@@ -171,6 +177,22 @@ pub struct FlowApp {
     pub(crate) drag_state: CanvasDragState,
     pub(crate) show_minimap: bool,
     pub(crate) canvas_pending_scroll: Option<Vec2>,
+    pub(crate) last_canvas_viewport: Vec2,
+    pub(crate) collapsed_blocks: HashSet<usize>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+
+    // File virtuali precaricati per File I/O (Open/Read)
+    pub(crate) virtual_files_preload: BTreeMap<String, String>,
+    pub(crate) vfile_new_name: String,
+    pub(crate) vfile_new_content: String,
+
+    // Trova blocco (Ctrl+F) e Rinomina variabile (F2)
+    pub(crate) show_find_dialog: bool,
+    pub(crate) find_query: String,
+    pub(crate) show_rename_dialog: bool,
+    pub(crate) rename_old: String,
+    pub(crate) rename_new: String,
+    pub(crate) rename_error: Option<String>,
 
     // Lingua interfaccia utente (IT / EN)
     pub lang: Lang,
@@ -266,8 +288,30 @@ impl FlowApp {
         cc: &eframe::CreationContext<'_>,
         exam_mode: bool,
         lang_override: Option<UiLang>,
+        shared_program: Option<Result<Program, String>>,
     ) -> Self {
-        let app = Self::new(cc, None, exam_mode, lang_override);
+        let mut app = Self::new(cc, None, exam_mode, lang_override);
+        if let Some(res) = shared_program {
+            match res {
+                Ok(prog) => {
+                    let name = prog.metadata.name.clone();
+                    app.program = prog;
+                    app.undo_stack.clear();
+                    app.redo_stack.clear();
+                    app.current_func = 0;
+                    app.selected_stmt = None;
+                    app.collapsed_blocks.clear();
+                    app.drag_state.clear();
+                    app.file_path = None;
+                    app.dirty = false;
+                    app.refresh_diagnostics();
+                    app.status = app.lang.fmt_share_loaded(&name);
+                }
+                Err(e) => {
+                    app.status = app.lang.fmt_share_decode_error(&e);
+                }
+            }
+        }
         crate::web_io::set_document_title(&window_title(app.lang, app.exam_mode));
         app
     }
@@ -306,6 +350,7 @@ impl FlowApp {
                 1 => RightPanelTab::Code,
                 2 => RightPanelTab::Turtle,
                 3 => RightPanelTab::Trace,
+                4 => RightPanelTab::Problems,
                 _ => RightPanelTab::Variables,
             }
         };
@@ -321,6 +366,18 @@ impl FlowApp {
             drag_state: CanvasDragState::default(),
             show_minimap: false,
             canvas_pending_scroll: None,
+            last_canvas_viewport: Vec2::new(760.0, 620.0),
+            collapsed_blocks: HashSet::new(),
+            diagnostics: Vec::new(),
+            virtual_files_preload: BTreeMap::new(),
+            vfile_new_name: String::new(),
+            vfile_new_content: String::new(),
+            show_find_dialog: false,
+            find_query: String::new(),
+            show_rename_dialog: false,
+            rename_old: String::new(),
+            rename_new: String::new(),
+            rename_error: None,
             lang,
             exam_mode,
             exam_locked: exam_mode,
@@ -438,7 +495,82 @@ impl FlowApp {
                 }
             }
         }
+        app.refresh_diagnostics();
         app
+    }
+
+    pub(crate) fn refresh_diagnostics(&mut self) {
+        self.diagnostics = analyze_program(&self.program);
+    }
+
+    pub(crate) fn copy_shareable_link(&mut self, ctx: &egui::Context) {
+        let t = self.lang.tr();
+        if self.exam_mode {
+            self.status = t.status_share_exam_disabled.into();
+            return;
+        }
+        match build_share_url(&self.program, false, Some(self.lang.to_ui_lang().code())) {
+            Ok(url) => {
+                ctx.copy_text(url);
+                self.status = t.status_share_copied.into();
+            }
+            Err(e) => {
+                self.status = self.lang.fmt_share_error(&e);
+            }
+        }
+    }
+
+    pub(crate) fn zoom_to_fit(&mut self) {
+        if let Some(func) = self.program.functions.get(self.current_func) {
+            self.zoom =
+                compute_zoom_to_fit(func, self.last_canvas_viewport, &self.collapsed_blocks);
+            self.canvas_pending_scroll = Some(Vec2::ZERO);
+            self.save_settings();
+        }
+    }
+
+    pub(crate) fn jump_to_block(&mut self, func_name: &str, stmt_id: Option<usize>) {
+        if let Some(idx) = self
+            .program
+            .functions
+            .iter()
+            .position(|f| f.name.eq_ignore_ascii_case(func_name))
+        {
+            if idx != self.current_func {
+                self.current_func = idx;
+                self.drag_state.clear();
+            }
+            self.collapsed_blocks.clear();
+            self.selected_stmt = stmt_id;
+        }
+    }
+
+    pub(crate) fn open_rename_dialog(&mut self) {
+        self.rename_error = None;
+        if let Some(sel_id) = self.selected_stmt {
+            if let Some(stmt) = self.program.find_stmt(self.current_func, sel_id) {
+                let candidate = match &stmt.kind {
+                    StmtKind::Declare { names, .. } => names.first().cloned(),
+                    StmtKind::Assign { variable, .. }
+                    | StmtKind::Input { variable }
+                    | StmtKind::Read { variable }
+                    | StmtKind::For { variable, .. } => {
+                        let base = variable.split('[').next().unwrap_or("").trim();
+                        if base.is_empty() {
+                            None
+                        } else {
+                            Some(base.to_string())
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(name) = candidate {
+                    self.rename_old = name;
+                }
+            }
+        }
+        self.rename_new.clear();
+        self.show_rename_dialog = true;
     }
 
     pub(crate) fn set_lang(&mut self, ctx: &egui::Context, new_lang: Lang) {
@@ -479,6 +611,7 @@ impl FlowApp {
             RightPanelTab::Code => 1,
             RightPanelTab::Turtle => 2,
             RightPanelTab::Trace => 3,
+            RightPanelTab::Problems => 4,
         };
         let custom_colors = self.palette_customized.then(|| {
             let mut custom = CustomPaletteColors::from_palette(&self.palette);
@@ -551,6 +684,8 @@ impl FlowApp {
         }
         self.file_path = None;
         self.dirty = false;
+        self.collapsed_blocks.clear();
+        self.refresh_diagnostics();
         self.status = self.lang.fmt_example_loaded(label);
     }
 
@@ -679,6 +814,7 @@ impl FlowApp {
             self.selected_stmt = None;
             self.drag_state.clear();
             self.stop_execution();
+            self.refresh_diagnostics();
             self.status = self.lang.tr().status_undone.into();
         }
     }
@@ -693,6 +829,7 @@ impl FlowApp {
             self.selected_stmt = None;
             self.drag_state.clear();
             self.stop_execution();
+            self.refresh_diagnostics();
             self.status = self.lang.tr().status_redone.into();
         }
     }
@@ -703,10 +840,12 @@ impl FlowApp {
         self.redo_stack.clear();
         self.current_func = 0;
         self.selected_stmt = None;
+        self.collapsed_blocks.clear();
         self.drag_state.clear();
         self.file_path = None;
         self.dirty = false;
         self.stop_execution();
+        self.refresh_diagnostics();
         AppSettings::clear_autosave();
         self.save_settings();
         self.status = self.lang.tr().status_new_diagram.into();
@@ -723,9 +862,10 @@ impl FlowApp {
                     .add_filter(t.filter_all_files, &["*"])
             } else {
                 rfd::FileDialog::new()
-                    .add_filter(t.filter_diagrams_all, &["fprg", "cpp", "flow"])
+                    .add_filter(t.filter_diagrams_all, &["fprg", "cpp", "py", "flow"])
                     .add_filter(t.filter_fprg, &["fprg"])
                     .add_filter(t.filter_cpp, &["cpp"])
+                    .add_filter(t.filter_py_source, &["py"])
                     .add_filter(t.filter_all_files, &["*"])
             };
             if let Some(path) = dialog.pick_file() {
@@ -739,7 +879,7 @@ impl FlowApp {
             let accept = if self.exam_mode {
                 ".fprg,.flow"
             } else {
-                ".fprg,.cpp,.cc,.cxx,.flow"
+                ".fprg,.cpp,.cc,.cxx,.py,.flow"
             };
             crate::web_io::trigger_file_upload(
                 crate::web_io::UploadKind::Program,
@@ -779,6 +919,35 @@ impl FlowApp {
         }
     }
 
+    pub(crate) fn import_py_file(&mut self, ctx: &egui::Context) {
+        let t = self.lang.tr();
+        if self.exam_mode {
+            self.status = t.status_py_exam_disabled.into();
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = ctx;
+            let dialog = rfd::FileDialog::new()
+                .add_filter(t.filter_py_source, &["py"])
+                .add_filter(t.filter_all_files, &["*"]);
+            if let Some(path) = dialog.pick_file() {
+                if let Err(e) = self.open_path(&path) {
+                    self.status = self.lang.fmt_py_import_error(&e);
+                }
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_io::trigger_file_upload(
+                crate::web_io::UploadKind::Python,
+                ".py",
+                false,
+                ctx.clone(),
+            );
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn open_path(&mut self, path: &Path) -> Result<(), String> {
         let text = read_text_lossy(path)?;
@@ -801,11 +970,17 @@ impl FlowApp {
             .map(|(_, e)| e.to_ascii_lowercase())
             .unwrap_or_default();
         let is_cpp = ext == "cpp" || ext == "cc" || ext == "cxx";
+        let is_py = ext == "py";
         if is_cpp && self.exam_mode {
             return Err(self.lang.tr().status_cpp_exam_disabled.into());
         }
+        if is_py && self.exam_mode {
+            return Err(self.lang.tr().status_py_exam_disabled.into());
+        }
         let prog = if is_cpp {
             import_cpp(text)?
+        } else if is_py {
+            import_python(text)?
         } else if text.trim_start().starts_with("<?xml")
             || text.contains("<flowgorithm")
             || text.trim_start().starts_with("%PDF-")
@@ -819,12 +994,18 @@ impl FlowApp {
         self.redo_stack.clear();
         self.current_func = 0;
         self.selected_stmt = None;
+        self.collapsed_blocks.clear();
         self.drag_state.clear();
         self.stop_execution();
+        self.refresh_diagnostics();
         if is_cpp {
             self.file_path = None;
             self.dirty = true;
             self.status = self.lang.fmt_imported_cpp(fname);
+        } else if is_py {
+            self.file_path = None;
+            self.dirty = true;
+            self.status = self.lang.fmt_imported_py(fname);
         } else {
             self.file_path = path;
             self.dirty = false;
@@ -928,6 +1109,14 @@ impl FlowApp {
                         }
                     }
                 }
+                UploadKind::Python => {
+                    if let Some(file) = batch.files.into_iter().next() {
+                        let text = decode_text_lossy(&file.bytes);
+                        if let Err(e) = self.open_from_text(&file.name, &text, None) {
+                            self.status = self.lang.fmt_py_import_error(&e);
+                        }
+                    }
+                }
                 UploadKind::TestSuite => {
                     if let Some(file) = batch.files.into_iter().next() {
                         let text = decode_text_lossy(&file.bytes);
@@ -950,11 +1139,19 @@ impl FlowApp {
     // Controllo esecuzione
     // =========================================================================
 
+    fn create_fresh_interpreter(&self) -> Interpreter {
+        let mut interp = Interpreter::start(&self.program);
+        for (name, content) in &self.virtual_files_preload {
+            interp.set_virtual_file(name.clone(), content.clone());
+        }
+        interp
+    }
+
     pub(crate) fn start_or_resume_run(&mut self) {
         self.show_right_panel = true;
         self.show_console = true;
         if self.interp.is_none() || self.interp.as_ref().is_some_and(|i| i.finished) {
-            self.interp = Some(Interpreter::start(&self.program));
+            self.interp = Some(self.create_fresh_interpreter());
             self.console_input.clear();
             self.console_input_error = None;
         }
@@ -970,11 +1167,25 @@ impl FlowApp {
         self.running_auto = false;
         self.paused = false;
         if self.interp.is_none() || self.interp.as_ref().is_some_and(|i| i.finished) {
-            self.interp = Some(Interpreter::start(&self.program));
+            self.interp = Some(self.create_fresh_interpreter());
             self.console_input.clear();
             self.console_input_error = None;
         }
         self.advance_single_step();
+    }
+
+    pub(crate) fn step_back(&mut self) {
+        if let Some(interp) = self.interp.as_mut() {
+            if interp.step_back() {
+                self.running_auto = false;
+                self.paused = true;
+                self.console_input_error = None;
+                self.current_func = interp
+                    .current_func_idx
+                    .min(self.program.functions.len().saturating_sub(1));
+                self.status = self.lang.fmt_step_back_status(interp.steps);
+            }
+        }
     }
 
     pub(crate) fn pause_execution(&mut self) {
@@ -1073,6 +1284,7 @@ impl FlowApp {
         self.program.insert_at(self.current_func, loc, stmt);
         self.selected_stmt = Some(id);
         self.stop_execution();
+        self.refresh_diagnostics();
         if !self.exam_mode {
             AppSettings::save_autosave(&self.program);
         }
@@ -1084,7 +1296,7 @@ impl FlowApp {
 
     pub(crate) fn open_stmt_editor(&mut self, id: usize) {
         if let Some(stmt) = self.program.find_stmt(self.current_func, id).cloned() {
-            if matches!(stmt.kind, StmtKind::TurtleHome) {
+            if matches!(stmt.kind, StmtKind::TurtleHome | StmtKind::Close) {
                 return;
             }
             let names_text = match &stmt.kind {
@@ -1107,6 +1319,7 @@ impl FlowApp {
                 self.clipboard = Some(removed);
                 self.selected_stmt = None;
                 self.stop_execution();
+                self.refresh_diagnostics();
                 self.status = self.lang.tr().status_stmt_cut.into();
             }
         }
@@ -1127,6 +1340,7 @@ impl FlowApp {
             if self.program.remove_stmt(self.current_func, id).is_some() {
                 self.selected_stmt = None;
                 self.stop_execution();
+                self.refresh_diagnostics();
                 self.status = self.lang.tr().status_stmt_deleted.into();
             }
         }
@@ -1140,6 +1354,7 @@ impl FlowApp {
             self.program.insert_at(self.current_func, loc, stmt);
             self.selected_stmt = Some(id);
             self.stop_execution();
+            self.refresh_diagnostics();
             self.status = self.lang.tr().status_stmt_pasted.into();
         }
     }
@@ -1156,15 +1371,20 @@ impl FlowApp {
             ctrl_y,
             ctrl_x,
             ctrl_c,
+            ctrl_f,
             del,
+            f2,
             f5,
             f10,
+            step_back_key,
             f4,
             zoom_in,
             zoom_out,
-            zoom_rst,
+            zoom_fit,
         ) = ctx.input(|i| {
             let c = i.modifiers.ctrl || i.modifiers.command;
+            let shift_f10 = i.modifiers.shift && i.key_pressed(egui::Key::F10);
+            let alt_left = i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft);
             (
                 c && i.key_pressed(egui::Key::N),
                 c && i.key_pressed(egui::Key::O),
@@ -1173,9 +1393,12 @@ impl FlowApp {
                 c && i.key_pressed(egui::Key::Y),
                 c && i.key_pressed(egui::Key::X),
                 c && i.key_pressed(egui::Key::C),
+                c && i.key_pressed(egui::Key::F),
                 i.key_pressed(egui::Key::Delete),
+                i.key_pressed(egui::Key::F2),
                 i.key_pressed(egui::Key::F5),
-                i.key_pressed(egui::Key::F10),
+                !i.modifiers.shift && i.key_pressed(egui::Key::F10),
+                shift_f10 || alt_left,
                 i.key_pressed(egui::Key::F4),
                 c && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)),
                 c && i.key_pressed(egui::Key::Minus),
@@ -1204,14 +1427,23 @@ impl FlowApp {
         if ctrl_c {
             self.copy_selected();
         }
+        if ctrl_f {
+            self.show_find_dialog = true;
+        }
         if del {
             self.delete_selected();
+        }
+        if f2 {
+            self.open_rename_dialog();
         }
         if f5 {
             self.start_or_resume_run();
         }
         if f10 {
             self.step_once();
+        }
+        if step_back_key {
+            self.step_back();
         }
         if f4 {
             self.show_program_info = true;
@@ -1232,8 +1464,8 @@ impl FlowApp {
         if zoom_out {
             self.zoom = (self.zoom - 0.15).max(0.5);
         }
-        if zoom_rst {
-            self.zoom = 1.0;
+        if zoom_fit {
+            self.zoom_to_fit();
         }
     }
 }
@@ -1324,9 +1556,10 @@ impl eframe::App for FlowApp {
         self.render_status_bar(ctx);
         self.render_right_panel(ctx);
 
-        // Pannello centrale: diagramma di flusso strutturato (interattivo + minimappa)
+        // Pannello centrale: diagramma di flusso strutturato (interattivo + minimappa + overlay diagnostica/collasso)
         let mut actions = Vec::new();
         let mut move_request = None;
+        let mut toggle_collapse: Option<usize> = None;
         let exec_id = self
             .interp
             .as_ref()
@@ -1337,6 +1570,34 @@ impl eframe::App for FlowApp {
             .as_ref()
             .filter(|i| i.error.is_some() && i.current_func_idx == self.current_func)
             .and_then(|i| i.current_stmt_id);
+
+        let cur_func_name = self
+            .program
+            .functions
+            .get(self.current_func)
+            .map(|f| f.name.as_str())
+            .unwrap_or("Main");
+        let mut diag_map: HashMap<usize, (bool, String)> = HashMap::new();
+        for d in &self.diagnostics {
+            if d.func_name.eq_ignore_ascii_case(cur_func_name) {
+                if let Some(sid) = d.stmt_id {
+                    let is_err = d.severity == DiagSeverity::Error;
+                    let msg = if self.lang.is_en() {
+                        &d.message_en
+                    } else {
+                        &d.message_it
+                    };
+                    diag_map
+                        .entry(sid)
+                        .and_modify(|(existing_err, existing_msg)| {
+                            *existing_err |= is_err;
+                            existing_msg.push('\n');
+                            existing_msg.push_str(msg);
+                        })
+                        .or_insert_with(|| (is_err, msg.clone()));
+                }
+            }
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(self.palette.page))
@@ -1349,7 +1610,11 @@ impl eframe::App for FlowApp {
                 }
                 let scroll_out = scroll.show(ui, |ui| {
                     let func = &self.program.functions[self.current_func];
-                    render_flowchart_interactive(
+                    let overlays = CanvasOverlayOptions {
+                        collapsed_blocks: Some(&self.collapsed_blocks),
+                        diagnostics: Some(&diag_map),
+                    };
+                    render_flowchart_with_overlays(
                         ui,
                         func,
                         &self.palette,
@@ -1358,9 +1623,13 @@ impl eframe::App for FlowApp {
                         exec_id,
                         err_id,
                         &mut self.drag_state,
+                        &overlays,
                     )
                 });
-                let render_res = scroll_out.inner;
+                self.last_canvas_viewport = scroll_out.inner_rect.size();
+                let render_res_ex = scroll_out.inner;
+                toggle_collapse = render_res_ex.toggle_collapse;
+                let render_res = render_res_ex.base;
                 actions = render_res.actions;
                 move_request = render_res.move_request;
 
@@ -1400,6 +1669,12 @@ impl eframe::App for FlowApp {
                 }
             });
 
+        if let Some(cid) = toggle_collapse {
+            if !self.collapsed_blocks.remove(&cid) {
+                self.collapsed_blocks.insert(cid);
+            }
+        }
+
         if let Some(req) = move_request {
             let prev_program = self.program.clone();
             if apply_block_move(&mut self.program.functions[self.current_func], &req) {
@@ -1413,6 +1688,7 @@ impl eframe::App for FlowApp {
                 self.insert_popup = None;
                 self.context_menu = None;
                 self.stop_execution();
+                self.refresh_diagnostics();
                 if !self.exam_mode {
                     AppSettings::save_autosave(&self.program);
                 }
@@ -1456,6 +1732,7 @@ impl eframe::App for FlowApp {
         self.render_context_menu(ctx);
         self.render_stmt_editor(ctx);
         self.render_function_modals(ctx);
+        self.render_find_and_rename_modals(ctx);
         self.render_theme_picker(ctx);
         self.render_theme_editor(ctx);
         self.render_info_modals(ctx);

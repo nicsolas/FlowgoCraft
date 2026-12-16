@@ -1,7 +1,9 @@
+use crate::analyzer::DiagSeverity;
 use crate::codegen::{generate_code, CodeLang, CodeTone};
 use crate::eval::{ConsoleKind, TargetIndex, Value};
 use crate::model::VarType;
 use crate::theme::mix_color;
+use crate::ui::i18n::Lang;
 use crate::ui::{FlowApp, RightPanelTab};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Sense, Shape, Stroke, Vec2};
 
@@ -45,6 +47,17 @@ impl FlowApp {
                         RightPanelTab::Turtle,
                         t.tab_turtle,
                     );
+                    let diag_count = self.diagnostics.len();
+                    let probs_label = if diag_count > 0 {
+                        format!("{} ({diag_count})", t.tab_problems)
+                    } else {
+                        t.tab_problems.to_string()
+                    };
+                    ui.selectable_value(
+                        &mut self.right_layout,
+                        RightPanelTab::Problems,
+                        probs_label,
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .small_button("✕")
@@ -79,6 +92,7 @@ impl FlowApp {
                             }
                             RightPanelTab::Code => self.render_variable_watch(ui),
                             RightPanelTab::Turtle => self.render_turtle_viewer(ui),
+                            RightPanelTab::Problems => self.render_problems_panel(ui),
                         }
                     });
 
@@ -95,8 +109,8 @@ impl FlowApp {
             });
     }
 
-    /// Finestra Variabili autentica a schede colorate.
-    fn render_variable_watch(&self, ui: &mut egui::Ui) {
+    /// Finestra Variabili autentica a schede colorate + File Virtuali (v3).
+    fn render_variable_watch(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let t = lang.tr();
         ui.horizontal(|ui| {
@@ -121,6 +135,99 @@ impl FlowApp {
             .id_salt("var_watch_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Sezione collassabile File Virtuali (per Open/Read/Write/Close)
+                let live_vfiles: Vec<(String, String)> = if let Some(interp) = &self.interp {
+                    interp.virtual_files_snapshot()
+                } else {
+                    self.virtual_files_preload
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
+                };
+                let vf_hdr = if live_vfiles.is_empty() {
+                    t.vfiles_header.to_string()
+                } else {
+                    format!("{} ({})", t.vfiles_header, live_vfiles.len())
+                };
+                egui::CollapsingHeader::new(
+                    egui::RichText::new(vf_hdr)
+                        .strong()
+                        .color(self.palette.page_text),
+                )
+                .id_salt("fg_vfiles_section")
+                .default_open(!live_vfiles.is_empty())
+                .show(ui, |ui| {
+                    if live_vfiles.is_empty() {
+                        ui.label(
+                            egui::RichText::new(t.vfiles_empty)
+                                .small()
+                                .color(Color32::GRAY),
+                        );
+                    } else {
+                        for (fname, content) in &live_vfiles {
+                            egui::Frame::new()
+                                .fill(Color32::from_rgb(244, 248, 252))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(165, 185, 210)))
+                                .corner_radius(3.0)
+                                .inner_margin(egui::Margin::symmetric(6, 4))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.label(
+                                        egui::RichText::new(fname)
+                                            .small()
+                                            .strong()
+                                            .monospace()
+                                            .color(Color32::from_rgb(25, 65, 125)),
+                                    );
+                                    let preview = if content.is_empty() {
+                                        "(vuoto)"
+                                    } else {
+                                        content.as_str()
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(preview)
+                                            .small()
+                                            .monospace()
+                                            .color(Color32::BLACK),
+                                    );
+                                });
+                            ui.add_space(3.0);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(t.vfiles_add_hdr)
+                            .small()
+                            .color(self.palette.page_text),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.vfile_new_name)
+                                .desired_width(130.0)
+                                .hint_text(t.vfiles_name_hint),
+                        );
+                        if ui.small_button(t.vfiles_save_btn).clicked() {
+                            let name = self.vfile_new_name.trim().to_string();
+                            if !name.is_empty() {
+                                let content = self.vfile_new_content.clone();
+                                self.virtual_files_preload
+                                    .insert(name.clone(), content.clone());
+                                if let Some(interp) = self.interp.as_mut() {
+                                    interp.set_virtual_file(name, content);
+                                }
+                                self.status = t.status_vfile_saved.into();
+                            }
+                        }
+                    });
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.vfile_new_content)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(2)
+                            .hint_text(t.vfiles_content_hint),
+                    );
+                });
+                ui.separator();
+
                 let Some(interp) = &self.interp else {
                     ui.add_space(12.0);
                     ui.label(
@@ -555,13 +662,14 @@ impl FlowApp {
         let lang = self.lang;
         let t = lang.tr();
         let lines = generate_code(&self.program, self.code_lang);
+        let is_en = self.lang == Lang::En;
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("code_lang_cb")
-                .selected_text(self.code_lang.label())
-                .width(110.0)
+                .selected_text(self.code_lang.label_localized(is_en))
+                .width(115.0)
                 .show_ui(ui, |ui| {
                     for cl in CodeLang::ALL {
-                        ui.selectable_value(&mut self.code_lang, cl, cl.label());
+                        ui.selectable_value(&mut self.code_lang, cl, cl.label_localized(is_en));
                     }
                 });
             ui.toggle_value(&mut self.code_line_numbers, "#")
@@ -577,7 +685,7 @@ impl FlowApp {
                     .collect::<Vec<_>>()
                     .join("\n");
                 ui.ctx().copy_text(full);
-                self.status = lang.fmt_code_copied(self.code_lang.label());
+                self.status = lang.fmt_code_copied(self.code_lang.label_localized(is_en));
             }
         });
         ui.separator();
@@ -955,6 +1063,119 @@ impl FlowApp {
         });
         if submit_now {
             self.submit_console_input();
+        }
+    }
+
+    /// Scheda Problemi (analisi statica live con salto diretto al blocco).
+    fn render_problems_panel(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
+        let t = lang.tr();
+        let err_cnt = self
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == DiagSeverity::Error)
+            .count();
+        let warn_cnt = self
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == DiagSeverity::Warning)
+            .count();
+
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(t.problems_title)
+                    .strong()
+                    .color(self.palette.page_text),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(lang.fmt_problems_badge(err_cnt, warn_cnt))
+                        .small()
+                        .color(Color32::GRAY),
+                );
+            });
+        });
+        ui.separator();
+
+        if self.diagnostics.is_empty() {
+            ui.add_space(12.0);
+            ui.label(
+                egui::RichText::new(t.problems_none)
+                    .small()
+                    .color(Color32::from_rgb(35, 130, 70)),
+            );
+            return;
+        }
+
+        ui.label(
+            egui::RichText::new(t.problems_click_hint)
+                .small()
+                .color(Color32::GRAY),
+        );
+        ui.add_space(4.0);
+
+        let mut jump_target: Option<(String, Option<usize>)> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("problems_list_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for diag in &self.diagnostics {
+                    let is_err = diag.severity == DiagSeverity::Error;
+                    let (badge, bg, border) = if is_err {
+                        (
+                            "ERR",
+                            Color32::from_rgb(255, 236, 236),
+                            Color32::from_rgb(210, 65, 65),
+                        )
+                    } else {
+                        (
+                            "WARN",
+                            Color32::from_rgb(255, 247, 224),
+                            Color32::from_rgb(215, 145, 30),
+                        )
+                    };
+                    let msg = if lang.is_en() {
+                        &diag.message_en
+                    } else {
+                        &diag.message_it
+                    };
+                    let resp = egui::Frame::new()
+                        .fill(bg)
+                        .stroke(Stroke::new(1.0_f32, border))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::symmetric(7, 5))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(badge).size(10.0).strong().color(border),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "[{} · {}]",
+                                        diag.func_name, diag.code
+                                    ))
+                                    .small()
+                                    .monospace()
+                                    .color(Color32::DARK_GRAY),
+                                );
+                            });
+                            ui.label(egui::RichText::new(msg).small().color(Color32::BLACK));
+                        })
+                        .response
+                        .interact(Sense::click());
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() {
+                        jump_target = Some((diag.func_name.clone(), diag.stmt_id));
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+
+        if let Some((func_name, stmt_id)) = jump_target {
+            self.jump_to_block(&func_name, stmt_id);
         }
     }
 }

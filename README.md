@@ -34,7 +34,7 @@ Native `Integer mat[3][3]` declaration, `mat[i][j]` indexing, `Rows(mat)` / `Col
 
 ![FlowgoCraft — 2D Matrices and Variables Window](docs/screenshots/matrix-2d.png)
 
-### Synchronized source code generation (Python, C++, Java, JS, C#, Pseudocode)
+### Synchronized source code generation (Python, C, C++, Java, JS, C#, Rust, Go, Pseudocode)
 Real-time translation with synchronized highlighting between the flowchart block and the corresponding line of code.
 
 ![FlowgoCraft — Synchronized Code Window](docs/screenshots/codegen.png)
@@ -50,19 +50,23 @@ Locks code generation, C++ import, built-in examples, AI/MCP server, and network
 
 | Feature | Original Flowgorithm | FlowgoCraft |
 | --- | :---: | :---: |
-| **Native Windows, macOS (Apple Silicon & Intel), Linux & Web (WASM)** | Windows only | **All 3 native + Browser WASM** |
+| **Native Windows, macOS (Apple Silicon & Intel), Linux & Web (WASM / Offline PWA)** | Windows only | **All 3 native + Offline PWA** |
 | **Bilingual UI & CLI (Italian / English)** | Restart required | **Live IT/EN toggle + `--lang`** |
+| **Time-Travel Debugging (`Step Back`, 300-step history)** | No | **Yes (`Shift+F10` / `Alt+←`)** |
+| **Live Static Analyzer (diagnostic badges, Problems tab, Find `Ctrl+F`, Safe Rename `F2`)** | No | **Yes** |
+| **Shareable `#share=...` Exercise URLs (zero backend)** | No | **Yes (1-click copy & Web auto-load)** |
 | **Native 2D Matrices (`mat[i][j]`, `Rows`, `Cols`, Variables grid)** | No | **Yes (100% backward-compatible)** |
+| **Flowgorithm v3 File I/O (`Open`, `Read`, `Write`, `Close`, `EOF()`)** | Yes | **Yes (in-memory virtual filesystem)** |
 | **Call Stack viewer for functions & recursion** | No | **Yes (inspect any active frame)** |
-| **Canvas drag-and-drop reordering & interactive Minimap** | No | **Yes** |
+| **Canvas drag-and-drop, collapsible subtrees, Zoom-to-Fit (`Ctrl+0`) & Minimap** | No | **Yes** |
 | **Modified cell highlighting + Trace Table (CSV)** | No | **Yes** |
 | **Auto-Grader v2 (weights, Real tolerance, patterns, CSV & HTML class report)** | No | **Yes (GUI + CLI `--grade`)** |
 | **Extended `.fclr` theme editor (gradients, opacity, SVG gradient export)** | Limited | **Yes (127+ searchable themes)** |
 | **Printable HTML/PDF sheet + 2× HD PNG download for Classroom** | No | **Yes** |
 | **No-admin installation / Portable mode** | No | **Yes** |
 | **`.fprg` XML file compatibility** | Yes | **100% compatible** |
-| **Exam Mode (`--exam` / `?exam=1`) for in-class tests** | No | **Yes (blocks Codegen, C++, AI/MCP)** |
-| **Import C++ code (`.cpp`) into flowchart** | No | **Yes (including vectors and 2D matrices)** |
+| **Exam Mode (`--exam` / `?exam=1`) for in-class tests** | No | **Yes (blocks Codegen, C++/Python, Share, AI/MCP)** |
+| **Import C++ (`.cpp`) & Python (`.py`) code into flowchart** | No | **Yes (including vectors and 2D matrices)** |
 | **Open-source (MIT License) with automatic updates & CI** | No | **Yes** |
 
 > **100% backward compatibility guaranteed**: if a flowchart only uses scalar variables and 1D arrays, the `.fprg` file saved by FlowgoCraft is **identical to the Flowgorithm v3 standard** (no extra XML attributes) and opens seamlessly in the original Flowgorithm.
@@ -88,30 +92,33 @@ Download the package for your operating system from the **[GitHub Releases](http
 2. **Full installation** *(icon + app menu + Desktop + `.fprg` file association)*: `./install.sh`.
 3. **Portable mode**: `./flowgocraft`.
 
-### WebAssembly (Browser / GitHub Pages)
-Run FlowgoCraft directly in any modern browser without installation (deployed automatically via `.github/workflows/pages.yml` using `trunk`).
-- Supports URL query parameters: `?lang=en` / `?lang=it` and `?exam=1` (locked Exam Mode).
-- Settings, language, and session autosave persist in browser `localStorage`; opening and saving `.fprg`, `.cpp`, `.fctest.json`, `.svg`, `.html`, and `.csv` files use native browser upload/download.
+### WebAssembly (Browser / Offline PWA on GitHub Pages)
+Run FlowgoCraft directly in any modern browser or Chromebook without installation (deployed automatically via `.github/workflows/pages.yml` using `trunk`, with full **PWA offline support** via `manifest.webmanifest` + `sw.js`).
+- Supports URL query parameters (`?lang=en`, `?lang=it`, `?exam=1`) and zero-backend **shareable flowchart links** (`#share=...`).
+- Settings, language, and session autosave persist in browser `localStorage`; opening and saving `.fprg`, `.cpp`, `.py`, `.fctest.json`, `.svg`, `.html`, and `.csv` files use native browser upload/download.
 
 ---
 
 ## Key Features
 
-- **Structured flowcharts (`Start → End`)**: direct insertion by clicking on arrows, **drag-and-drop block reordering**, overlap-free automatic tree layout, **interactive Minimap overlay**, zoom (`50%–200%`), Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), and Cut/Copy/Paste.
+- **Structured flowcharts (`Start → End`)**: direct insertion by clicking on arrows, **drag-and-drop block reordering**, **collapsible `If`/`While`/`For`/`Do` subtrees**, **Zoom-to-Fit (`Ctrl+0`)**, overlap-free automatic tree layout, **interactive Minimap overlay**, Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), **Find Block (`Ctrl+F`)**, and **Safe Rename Variable (`F2`)**.
 - **Bilingual Italian / English interface & CLI**: switch between **IT** and **EN** on the fly from the menu/status bar (persisted automatically) or pass `--lang it|en` on the command line (or `?lang=it|en` in the browser).
-- **All Flowgorithm statements + 2D Matrices**: `Declare` (`Integer`, `Real`, `String`, `Boolean`, `1D Array`, and **`2D Matrix`**), `Assign`, `Input`, `Output`, `If`, `While`, `Do`, `For`, `Call` and user-defined functions, `Comment`, `Breakpoint` (including conditional), and **Turtle Graphics** (`Forward`, `Turn`, `Home`).
-- **`.fprg` XML format + C++ import (`.cpp`)**: open and save in the official `.fprg` format, direct import of C++ source files (`File → Import C++ code (.cpp)…`, including `int m[r][c]` matrices), and backward compatibility with `.flow`.
-- **Exam Mode (`--exam` / `?exam=1`)**: built for school computer labs. Disables the code generation window, C++ import, built-in examples, MCP server, and network checks, showing a red **`EXAM MODE`** badge visible at a glance to the teacher.
+- **All Flowgorithm v3 statements + 2D Matrices + File I/O**: `Declare` (`Integer`, `Real`, `String`, `Boolean`, `1D Array`, and **`2D Matrix`**), `Assign`, `Input`, `Output`, `If`, `While`, `Do`, `For`, `Call` and user-defined functions, `Comment`, `Breakpoint` (including conditional), **Turtle Graphics** (`Forward`, `Turn`, `Home`), and **Flowgorithm v3 File I/O** (`Open`, `Read`, `Write`, `Close`, `EOF()` on an in-memory virtual filesystem).
+- **Time-Travel Debugging (`Step Back`)**: step backwards (`Shift+F10` / `Alt+←`) across variables, loops, recursion, inputs, turtle paths, and virtual files (up to 300 snapshots).
+- **Live Static Analyzer & Linter**: real-time error/warning badges on canvas blocks plus a **Problems** panel with click-to-jump navigation.
+- **`.fprg` XML format + C++ (`.cpp`) & Python (`.py`) import + Shareable Links (`#share=...`)**: open and save in the official `.fprg` format, import C++ or Python code directly into structured flowcharts (GUI & CLI), and copy compact `#share=...` URLs with one click.
+- **Exam Mode (`--exam` / `?exam=1`)**: built for school computer labs. Disables the code generation window, C++/Python import, share links, built-in examples, MCP server, and network checks, showing a red **`EXAM MODE`** badge visible at a glance to the teacher.
 - **Auto-Grader v2 (`.fctest.json`)**: available in both GUI (`Program → Automated Tests (Auto-Grader)…`) and CLI (`--grade`):
   - Per-test **weights** (points) and weighted percentage scoring.
   - **`Real` floating-point tolerance**, **exact output matching**, and **wildcard/pattern matching**.
   - Batch-grade an entire class and export **CSV** (`--csv`) or a standalone weighted **HTML class report** (`--html` and 1-click GUI export).
 - **Interactive panels**:
-  - **Variables & Call Stack Window**: inspect the full **Call Stack** during nested or recursive function calls with per-frame local variables, color-coded cards by type, 1D arrays, **2D table grids** for matrices, and **real-time highlighting of the last modified cell/variable**.
+  - **Variables, Call Stack & Virtual Files**: inspect the full **Call Stack** during nested or recursive function calls, color-coded cards by type, 1D arrays, **2D table grids** for matrices, **real-time highlighting of the last modified cell/variable**, and **Virtual Files** for File I/O testing.
   - **Trace Table (`Trace`)**: automatically records the step-by-step evolution of variables and output, with 1-click **CSV** export.
   - **Console**: speech-bubble or plain-text mode with an integrated input bar.
-  - **Code Window**: real-time code generation in **Python, C++, Java, JavaScript, C#, and Pseudocode** with block-synchronized highlighting.
+  - **Code Window**: real-time code generation in **Python, C, C++, Java, JavaScript, C#, Rust, Go, and Pseudocode** with block-synchronized highlighting.
   - **Turtle Graphics**: vector rendering of drawn paths.
+  - **Problems**: live static diagnostics list with click-to-jump.
 - **Google Classroom export**: clean `.svg` vector export (including **multi-stop linear gradients** and custom block styles) + **printable `.html` sheet** with flowchart, Trace Table, Console, and built-in **Print / Save PDF** and **Download PNG (2× HD)** buttons.
 - **Extended `.fclr` Theme Editor & 127+ bundled color schemes**: live search and Light/Dark filter, custom Start/End terminator colors, per-block multi-stop gradients, opacity controls, and optional canvas background images (desktop).
 - **Built-in educational examples + Teacher Kit (`examples/`)**: *Even or Odd*, *Sum of the first N numbers*, *Maximum of N numbers*, *Grade Average (1D Array)*, *2D Matrix (3×3 Diagonal)*, and *Turtle Star*.
@@ -121,7 +128,8 @@ Run FlowgoCraft directly in any modern browser without installation (deployed au
 
 ## Documentation for Schools and Teachers
 
-- **[Guide for Teachers and Lab Technicians](docs/GUIDA_DOCENTI.md)** *(in Italian)*: migrate from Flowgorithm in 2 minutes, configure Exam Mode (`--exam`), Auto-Grader `--grade`, and automated test grading.
+- **[Teacher's Guide](docs/TEACHERS_GUIDE.md)** *(in English)*: Flowgorithm migration, Chromebook/PWA offline setup, `#share=...` exercise links, Exam Mode, and Auto-Grader v2.
+- **[Guida per Docenti e Tecnici di Laboratorio](docs/GUIDA_DOCENTI.md)** *(in Italian)*: migrate from Flowgorithm in 2 minutes, configure Exam Mode (`--exam`), Auto-Grader `--grade`, and automated test grading.
 - **[Contributing](CONTRIBUTING.md)**: bug reports, educational proposals, and development.
 
 ---

@@ -1,4 +1,4 @@
-use crate::model::{Function, InsertLocation, Statement, StmtKind};
+use crate::model::{FileMode, Function, InsertLocation, Statement, StmtKind};
 use crate::theme::{color_to_hex, mix_color, BlockStyle, Palette};
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -321,8 +321,19 @@ fn measure_stmt_with_collapsed(
                 height: total_h,
             }
         }
-        StmtKind::Input { .. } | StmtKind::Output { .. } => {
+        StmtKind::Input { .. }
+        | StmtKind::Output { .. }
+        | StmtKind::Read { .. }
+        | StmtKind::Write { .. } => {
             let half = w * 0.5 + 14.0 * cfg.zoom;
+            Metrics {
+                left: half,
+                right: half,
+                height: cfg.node_h,
+            }
+        }
+        StmtKind::Open { .. } | StmtKind::Close => {
+            let half = w * 0.5 + 8.0 * cfg.zoom;
             Metrics {
                 left: half,
                 right: half,
@@ -1440,7 +1451,11 @@ fn draw_stmt(
             nodes.push(DrawnNode { id: stmt.id, rect });
             rect.bottom()
         }
-        StmtKind::Input { .. } | StmtKind::Output { .. } => {
+        StmtKind::Input { .. }
+        | StmtKind::Output { .. }
+        | StmtKind::Read { .. }
+        | StmtKind::Write { .. } => {
+            let is_file_io = matches!(stmt.kind, StmtKind::Read { .. } | StmtKind::Write { .. });
             let skew = 14.0 * cfg.zoom;
             let rect = Rect::from_center_size(
                 Pos2::new(spine_x, top_y + cfg.node_h * 0.5),
@@ -1453,6 +1468,54 @@ fn draw_stmt(
                 Pos2::new(rect.left(), rect.bottom()),
             ];
             draw_styled_polygon(painter, &pts, rect.center(), fill, stroke, style);
+            if is_file_io {
+                let off = 7.0 * cfg.zoom;
+                painter.line_segment(
+                    [
+                        Pos2::new(rect.left() + skew + off, rect.top()),
+                        Pos2::new(rect.left() + off, rect.bottom()),
+                    ],
+                    Stroke::new(1.1 * cfg.zoom, border_col),
+                );
+            }
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                &label,
+                cfg.font(),
+                text_col,
+            );
+            nodes.push(DrawnNode { id: stmt.id, rect });
+            rect.bottom()
+        }
+        StmtKind::Open { .. } | StmtKind::Close => {
+            let dog = 9.0 * cfg.zoom;
+            let rect = Rect::from_center_size(
+                Pos2::new(spine_x, top_y + cfg.node_h * 0.5),
+                Vec2::new(w + 16.0 * cfg.zoom, cfg.node_h),
+            );
+            let pts = vec![
+                rect.left_top(),
+                Pos2::new(rect.right() - dog, rect.top()),
+                Pos2::new(rect.right(), rect.top() + dog),
+                rect.right_bottom(),
+                rect.left_bottom(),
+            ];
+            draw_styled_polygon(painter, &pts, rect.center(), fill, stroke, style);
+            painter.line_segment(
+                [
+                    Pos2::new(rect.right() - dog, rect.top()),
+                    Pos2::new(rect.right() - dog, rect.top() + dog),
+                ],
+                Stroke::new(1.1 * cfg.zoom, border_col),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(rect.right() - dog, rect.top() + dog),
+                    Pos2::new(rect.right(), rect.top() + dog),
+                ],
+                Stroke::new(1.1 * cfg.zoom, border_col),
+            );
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -2038,8 +2101,18 @@ pub fn stmt_colors(stmt: &Statement, p: &Palette) -> (Color32, Color32, Color32)
     match &stmt.kind {
         StmtKind::Declare { .. } => (p.declare, p.declare_border, p.declare_text),
         StmtKind::Assign { .. } => (p.assign, p.assign_border, p.assign_text),
-        StmtKind::Input { .. } => (p.input, p.input_border, p.input_text),
-        StmtKind::Output { .. } => (p.output, p.output_border, p.output_text),
+        StmtKind::Input { .. }
+        | StmtKind::Read { .. }
+        | StmtKind::Open {
+            mode: FileMode::Read,
+            ..
+        } => (p.input, p.input_border, p.input_text),
+        StmtKind::Output { .. }
+        | StmtKind::Write { .. }
+        | StmtKind::Open {
+            mode: FileMode::Write,
+            ..
+        } => (p.output, p.output_border, p.output_text),
         StmtKind::If { .. } => (p.decision, p.decision_border, p.decision_text),
         StmtKind::While { .. } | StmtKind::Do { .. } | StmtKind::For { .. } => {
             (p.loop_fill, p.loop_border, p.loop_text)
@@ -2047,7 +2120,8 @@ pub fn stmt_colors(stmt: &Statement, p: &Palette) -> (Color32, Color32, Color32)
         StmtKind::Call { .. }
         | StmtKind::TurtleForward { .. }
         | StmtKind::TurtleTurn { .. }
-        | StmtKind::TurtleHome => (p.call_fill, p.call_border, p.call_text),
+        | StmtKind::TurtleHome
+        | StmtKind::Close => (p.call_fill, p.call_border, p.call_text),
         StmtKind::Comment { .. } => (p.comment_fill, p.comment_border, p.comment_text),
         StmtKind::Breakpoint { .. } => (p.breakpoint_fill, p.breakpoint_border, p.breakpoint_text),
     }
@@ -2192,14 +2266,25 @@ fn stmt_style<'a>(stmt: &Statement, palette: &'a Palette) -> &'a BlockStyle {
     match &stmt.kind {
         StmtKind::Declare { .. } => &palette.style_declare,
         StmtKind::Assign { .. } => &palette.style_assign,
-        StmtKind::Input { .. } => &palette.style_input,
-        StmtKind::Output { .. } => &palette.style_output,
+        StmtKind::Input { .. }
+        | StmtKind::Read { .. }
+        | StmtKind::Open {
+            mode: FileMode::Read,
+            ..
+        } => &palette.style_input,
+        StmtKind::Output { .. }
+        | StmtKind::Write { .. }
+        | StmtKind::Open {
+            mode: FileMode::Write,
+            ..
+        } => &palette.style_output,
         StmtKind::If { .. } => &palette.style_decision,
         StmtKind::While { .. } | StmtKind::For { .. } | StmtKind::Do { .. } => &palette.style_loop,
         StmtKind::Call { .. }
         | StmtKind::TurtleForward { .. }
         | StmtKind::TurtleTurn { .. }
-        | StmtKind::TurtleHome => &palette.style_call,
+        | StmtKind::TurtleHome
+        | StmtKind::Close => &palette.style_call,
         StmtKind::Comment { .. } => &palette.style_comment,
         StmtKind::Breakpoint { .. } => DEFAULT_STYLE.get_or_init(BlockStyle::default),
     }
@@ -2321,15 +2406,17 @@ pub fn draw_mini_shape(
             palette.declare_text,
         ),
         "assign" => (palette.assign, palette.assign_border, palette.assign_text),
-        "input" => (palette.input, palette.input_border, palette.input_text),
-        "output" => (palette.output, palette.output_border, palette.output_text),
+        "input" | "file_read" | "file_open" => {
+            (palette.input, palette.input_border, palette.input_text)
+        }
+        "output" | "file_write" => (palette.output, palette.output_border, palette.output_text),
         "if" => (
             palette.decision,
             palette.decision_border,
             palette.decision_text,
         ),
         "while" | "for" | "do" => (palette.loop_fill, palette.loop_border, palette.loop_text),
-        "call" | "turtle_fwd" | "turtle_turn" | "turtle_home" => {
+        "call" | "turtle_fwd" | "turtle_turn" | "turtle_home" | "file_close" => {
             (palette.call_fill, palette.call_border, palette.call_text)
         }
         "comment" => (
@@ -2367,7 +2454,7 @@ pub fn draw_mini_shape(
     let stroke = Stroke::new(1.3_f32, border);
     let r = rect.shrink(2.0);
     match kind_tag {
-        "input" | "output" => {
+        "input" | "output" | "file_read" | "file_write" => {
             let s = 10.0;
             let pts = vec![
                 Pos2::new(r.left() + s, r.top()),
@@ -2376,6 +2463,40 @@ pub fn draw_mini_shape(
                 Pos2::new(r.left(), r.bottom()),
             ];
             painter.add(Shape::convex_polygon(pts, fill, stroke));
+            if kind_tag == "file_read" || kind_tag == "file_write" {
+                painter.line_segment(
+                    [
+                        Pos2::new(r.left() + s + 5.0, r.top()),
+                        Pos2::new(r.left() + 5.0, r.bottom()),
+                    ],
+                    Stroke::new(1.0_f32, border),
+                );
+            }
+        }
+        "file_open" | "file_close" => {
+            let dog = 7.0;
+            let pts = vec![
+                r.left_top(),
+                Pos2::new(r.right() - dog, r.top()),
+                Pos2::new(r.right(), r.top() + dog),
+                r.right_bottom(),
+                r.left_bottom(),
+            ];
+            painter.add(Shape::convex_polygon(pts, fill, stroke));
+            painter.line_segment(
+                [
+                    Pos2::new(r.right() - dog, r.top()),
+                    Pos2::new(r.right() - dog, r.top() + dog),
+                ],
+                Stroke::new(1.0_f32, border),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(r.right() - dog, r.top() + dog),
+                    Pos2::new(r.right(), r.top() + dog),
+                ],
+                Stroke::new(1.0_f32, border),
+            );
         }
         "if" => {
             let c = r.center();
@@ -3219,7 +3340,11 @@ fn svg_stmt(
             svg_line(svg, back_x, jy, spine_x - cfg.junction_r, jy, p.line);
             hex_top + hh
         }
-        StmtKind::Input { .. } | StmtKind::Output { .. } => {
+        StmtKind::Input { .. }
+        | StmtKind::Output { .. }
+        | StmtKind::Read { .. }
+        | StmtKind::Write { .. } => {
+            let is_file_io = matches!(stmt.kind, StmtKind::Read { .. } | StmtKind::Write { .. });
             let s = 14.0;
             let tw = w + s * 2.0;
             let x = spine_x - tw * 0.5;
@@ -3231,12 +3356,50 @@ fn svg_stmt(
                 top_y + cfg.node_h,
                 top_y + cfg.node_h
             ));
+            if is_file_io {
+                svg.push_str(&format!(
+                    "<line x1=\"{:.1}\" y1=\"{top_y:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{bh}\" stroke-width=\"1.1\"{text_op_attr}/>\n",
+                    x + s + 7.0,
+                    x + 7.0,
+                    top_y + cfg.node_h
+                ));
+            }
             svg.push_str(&format!(
                 "<text x=\"{spine_x:.1}\" y=\"{:.1}\" fill=\"{th}\"{text_op_attr}>{}</text>\n",
                 top_y + cfg.node_h * 0.5,
                 svg_esc(&label)
             ));
             top_y + cfg.node_h
+        }
+        StmtKind::Open { .. } | StmtKind::Close => {
+            let dog = 9.0;
+            let tw = w + 16.0;
+            let x = spine_x - tw * 0.5;
+            let r = x + tw;
+            let b = top_y + cfg.node_h;
+            svg.push_str(&format!(
+                "<polygon points=\"{x:.1},{top_y:.1} {:.1},{top_y:.1} {r:.1},{:.1} {r:.1},{b:.1} {x:.1},{b:.1}\" fill=\"{fh}\" stroke=\"{bh}\" stroke-width=\"1.5\"{op_attr}/>\n",
+                r - dog,
+                top_y + dog
+            ));
+            svg.push_str(&format!(
+                "<line x1=\"{:.1}\" y1=\"{top_y:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{bh}\" stroke-width=\"1.1\"{text_op_attr}/>\n",
+                r - dog,
+                r - dog,
+                top_y + dog
+            ));
+            svg.push_str(&format!(
+                "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{r:.1}\" y2=\"{:.1}\" stroke=\"{bh}\" stroke-width=\"1.1\"{text_op_attr}/>\n",
+                r - dog,
+                top_y + dog,
+                top_y + dog
+            ));
+            svg.push_str(&format!(
+                "<text x=\"{spine_x:.1}\" y=\"{:.1}\" fill=\"{th}\"{text_op_attr}>{}</text>\n",
+                top_y + cfg.node_h * 0.5,
+                svg_esc(&label)
+            ));
+            b
         }
         StmtKind::Declare { .. } => {
             let x = spine_x - w * 0.5;
@@ -3835,5 +3998,37 @@ mod tests {
             collapsed_h < expanded_h,
             "rendered collapsed content height {collapsed_h} must be < expanded {expanded_h}"
         );
+    }
+
+    #[test]
+    fn exports_svg_with_file_io_blocks() {
+        let mut p = Program::new();
+        p.functions[0].body = vec![
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Open {
+                    expression: "\"dati.txt\"".into(),
+                    mode: FileMode::Write,
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Write {
+                    expression: "\"hello\"".into(),
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Read {
+                    variable: "riga".into(),
+                },
+            ),
+            Statement::new(p.alloc_id(), StmtKind::Close),
+        ];
+        let svg = export_function_svg(&p.functions[0], &Palette::classic(), false);
+        assert!(svg.contains("Apri \"dati.txt\""));
+        assert!(svg.contains("Scrivi file \"hello\""));
+        assert!(svg.contains("Leggi file riga"));
+        assert!(svg.contains("Chiudi file"));
     }
 }

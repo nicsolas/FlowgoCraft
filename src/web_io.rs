@@ -17,6 +17,7 @@ use wasm_bindgen_futures::JsFuture;
 pub enum UploadKind {
     Program,
     Cpp,
+    Python,
     TestSuite,
     ClassGradeFiles,
     ColorSchemes,
@@ -81,6 +82,13 @@ pub fn parse_url_params() -> (bool, Option<UiLang>) {
         .and_then(|w| w.location().search().ok())
         .unwrap_or_default();
     crate::parse_url_query(&search)
+}
+
+/// Reads the current URL fragment (`window.location.hash`), e.g. `#share=...`.
+pub fn location_hash() -> String {
+    web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default()
 }
 
 pub fn hide_loading_overlay() {

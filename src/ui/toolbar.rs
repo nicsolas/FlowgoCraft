@@ -1,3 +1,4 @@
+use crate::analyzer::DiagSeverity;
 use crate::model::Program;
 use crate::ui::i18n::Lang;
 use crate::ui::{ExecutionSpeed, FlowApp, RightPanelTab};
@@ -34,6 +35,10 @@ impl FlowApp {
                         if !self.exam_mode {
                             if ui.button(t.menu_import_cpp).clicked() {
                                 self.import_cpp_file(ctx);
+                                ui.close();
+                            }
+                            if ui.button(t.menu_import_py).clicked() {
+                                self.import_py_file(ctx);
                                 ui.close();
                             }
                             ui.menu_button(t.menu_examples, |ui| {
@@ -105,6 +110,10 @@ impl FlowApp {
                             self.export_html_report();
                             ui.close();
                         }
+                        if !self.exam_mode && ui.button(t.menu_copy_share_link).clicked() {
+                            self.copy_shareable_link(ctx);
+                            ui.close();
+                        }
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             ui.separator();
@@ -158,6 +167,15 @@ impl FlowApp {
                             self.delete_selected();
                             ui.close();
                         }
+                        ui.separator();
+                        if ui.button(t.menu_find_block).clicked() {
+                            self.show_find_dialog = true;
+                            ui.close();
+                        }
+                        if ui.button(t.menu_rename_var).clicked() {
+                            self.open_rename_dialog();
+                            ui.close();
+                        }
                     });
 
                     ui.menu_button(t.menu_program, |ui| {
@@ -167,6 +185,17 @@ impl FlowApp {
                         }
                         if ui.button(t.menu_step).clicked() {
                             self.step_once();
+                            ui.close();
+                        }
+                        let can_back = self
+                            .interp
+                            .as_ref()
+                            .is_some_and(crate::eval::Interpreter::can_step_back);
+                        if ui
+                            .add_enabled(can_back, egui::Button::new(t.menu_step_back))
+                            .clicked()
+                        {
+                            self.step_back();
                             ui.close();
                         }
                         if ui.button(t.menu_pause).clicked() {
@@ -230,6 +259,10 @@ impl FlowApp {
                         }
                         if ui.button(t.menu_zoom_reset).clicked() {
                             self.zoom = 1.0;
+                            ui.close();
+                        }
+                        if ui.button(t.menu_zoom_fit).clicked() {
+                            self.zoom_to_fit();
                             ui.close();
                         }
                         if ui
@@ -411,16 +444,42 @@ impl FlowApp {
                     if icon_button(ui, t.tb_save, false, draw_icon_save).clicked() {
                         self.save_file(false);
                     }
+                    if !self.exam_mode
+                        && icon_button(ui, t.tb_share_link, false, draw_icon_share).clicked()
+                    {
+                        self.copy_shareable_link(ctx);
+                    }
                     ui.separator();
 
                     let is_running = self.running_auto;
                     let has_interp =
                         self.interp.is_some() && !self.interp.as_ref().is_some_and(|i| i.finished);
+                    let can_back = self
+                        .interp
+                        .as_ref()
+                        .is_some_and(crate::eval::Interpreter::can_step_back);
+                    let history_len = self
+                        .interp
+                        .as_ref()
+                        .map_or(0, crate::eval::Interpreter::history_len);
                     if icon_button(ui, t.tb_run, is_running, draw_icon_run).clicked() {
                         self.start_or_resume_run();
                     }
                     if icon_button(ui, t.tb_step, false, draw_icon_step).clicked() {
                         self.step_once();
+                    }
+                    let back_tip = if can_back {
+                        lang.fmt_step_back_tooltip(history_len)
+                    } else {
+                        t.tb_step_back_disabled.to_string()
+                    };
+                    if icon_button(ui, &back_tip, false, |p, r| {
+                        draw_icon_step_back(p, r, can_back)
+                    })
+                    .clicked()
+                        && can_back
+                    {
+                        self.step_back();
                     }
                     if icon_button(ui, t.tb_pause, self.paused, |p, r| {
                         draw_icon_pause(p, r, has_interp)
@@ -498,6 +557,9 @@ impl FlowApp {
                     }
                     if icon_button(ui, t.tb_zoom_out, false, draw_icon_zoom_out).clicked() {
                         self.zoom = (self.zoom - 0.15).max(0.5);
+                    }
+                    if icon_button(ui, t.tb_zoom_fit, false, draw_icon_zoom_fit).clicked() {
+                        self.zoom_to_fit();
                     }
                     if icon_button(ui, t.tb_minimap, self.show_minimap, draw_icon_minimap).clicked()
                     {
@@ -671,6 +733,41 @@ impl FlowApp {
                             )
                             .small(),
                         );
+                        ui.separator();
+                        let err_cnt = self
+                            .diagnostics
+                            .iter()
+                            .filter(|d| d.severity == DiagSeverity::Error)
+                            .count();
+                        let warn_cnt = self
+                            .diagnostics
+                            .iter()
+                            .filter(|d| d.severity == DiagSeverity::Warning)
+                            .count();
+                        let badge_bg = if err_cnt > 0 {
+                            Color32::from_rgb(195, 50, 50)
+                        } else if warn_cnt > 0 {
+                            Color32::from_rgb(200, 130, 25)
+                        } else {
+                            Color32::from_rgb(46, 135, 78)
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(lang.fmt_problems_badge(err_cnt, warn_cnt))
+                                        .small()
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(badge_bg)
+                                .corner_radius(3.0)
+                                .min_size(Vec2::new(68.0, 16.0)),
+                            )
+                            .clicked()
+                        {
+                            self.show_right_panel = true;
+                            self.right_layout = RightPanelTab::Problems;
+                        }
                     });
                 });
             });
@@ -997,4 +1094,67 @@ fn draw_icon_minimap(p: &egui::Painter, r: Rect) {
         Stroke::new(1.1_f32, Color32::from_rgb(225, 130, 30)),
         egui::StrokeKind::Inside,
     );
+}
+
+fn draw_icon_share(p: &egui::Painter, r: Rect) {
+    let col = Color32::from_rgb(45, 125, 205);
+    let left = Pos2::new(r.left() + 3.0, r.center().y);
+    let top_r = Pos2::new(r.right() - 3.0, r.top() + 3.0);
+    let bot_r = Pos2::new(r.right() - 3.0, r.bottom() - 3.0);
+    p.line_segment([left, top_r], Stroke::new(1.5_f32, col));
+    p.line_segment([left, bot_r], Stroke::new(1.5_f32, col));
+    p.circle_filled(left, 2.5, col);
+    p.circle_filled(top_r, 2.5, col);
+    p.circle_filled(bot_r, 2.5, col);
+}
+
+fn draw_icon_step_back(p: &egui::Painter, r: Rect, enabled: bool) {
+    let (fill, edge) = if enabled {
+        (
+            Color32::from_rgb(65, 145, 235),
+            Color32::from_rgb(28, 78, 145),
+        )
+    } else {
+        (
+            Color32::from_rgb(175, 175, 175),
+            Color32::from_rgb(130, 130, 130),
+        )
+    };
+    let bar = Rect::from_min_max(
+        Pos2::new(r.left() + 1.0, r.top() + 1.0),
+        Pos2::new(r.left() + 4.5, r.bottom() - 1.0),
+    );
+    p.rect_filled(bar, 0.5, fill);
+    p.rect_stroke(
+        bar,
+        0.5,
+        Stroke::new(1.0_f32, edge),
+        egui::StrokeKind::Inside,
+    );
+    let pts = vec![
+        Pos2::new(r.right() - 1.0, r.top() + 1.0),
+        Pos2::new(r.left() + 6.5, r.center().y),
+        Pos2::new(r.right() - 1.0, r.bottom() - 1.0),
+    ];
+    p.add(Shape::convex_polygon(pts, fill, Stroke::new(1.1_f32, edge)));
+}
+
+fn draw_icon_zoom_fit(p: &egui::Painter, r: Rect) {
+    let col = Color32::from_rgb(55, 95, 155);
+    let st = Stroke::new(1.6_f32, col);
+    let d = 4.5;
+    // Top-left corner
+    p.line_segment([r.left_top(), Pos2::new(r.left() + d, r.top())], st);
+    p.line_segment([r.left_top(), Pos2::new(r.left(), r.top() + d)], st);
+    // Top-right corner
+    p.line_segment([r.right_top(), Pos2::new(r.right() - d, r.top())], st);
+    p.line_segment([r.right_top(), Pos2::new(r.right(), r.top() + d)], st);
+    // Bottom-left corner
+    p.line_segment([r.left_bottom(), Pos2::new(r.left() + d, r.bottom())], st);
+    p.line_segment([r.left_bottom(), Pos2::new(r.left(), r.bottom() - d)], st);
+    // Bottom-right corner
+    p.line_segment([r.right_bottom(), Pos2::new(r.right() - d, r.bottom())], st);
+    p.line_segment([r.right_bottom(), Pos2::new(r.right(), r.bottom() - d)], st);
+    // Inner dot
+    p.circle_filled(r.center(), 2.0, Color32::from_rgb(45, 145, 85));
 }

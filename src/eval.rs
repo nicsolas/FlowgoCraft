@@ -1,5 +1,7 @@
-use crate::model::{ForDirection, Function, Program, Statement, StmtKind, TurnDirection, VarType};
-use std::collections::{HashMap, VecDeque};
+use crate::model::{
+    FileMode, ForDirection, Function, Program, Statement, StmtKind, TurnDirection, VarType,
+};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -345,6 +347,15 @@ pub struct StackFrameSnapshot {
     pub locals: Vec<(String, String, String)>,
 }
 
+/// Stato del file virtuale correntemente aperto (`Open` / `Read` / `Write` / `Close`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OpenFileState {
+    name: String,
+    mode: FileMode,
+    read_lines: Vec<String>,
+    read_cursor: usize,
+}
+
 /// Capacità predefinita del buffer circolare di cronologia per Time-Travel Debugging ("Passo indietro").
 pub const DEFAULT_HISTORY_CAPACITY: usize = 300;
 
@@ -376,6 +387,8 @@ struct InterpreterSnapshot {
     trace_len: usize,
     rng_state: u64,
     sync_call_depth: usize,
+    virtual_files: BTreeMap<String, String>,
+    open_file: Option<OpenFileState>,
 }
 
 /// Interprete passo-passo completo di Flowgorithm.
@@ -396,6 +409,8 @@ pub struct Interpreter {
     pub trace_log: Vec<TraceRow>,
     rng_state: u64,
     sync_call_depth: usize,
+    virtual_files: BTreeMap<String, String>,
+    open_file: Option<OpenFileState>,
     history: VecDeque<InterpreterSnapshot>,
     history_capacity: usize,
 }
@@ -456,8 +471,26 @@ impl Interpreter {
             trace_log: Vec::new(),
             rng_state: seed ^ 0x9E37_79B9_7F4A_7C15,
             sync_call_depth: 0,
+            virtual_files: BTreeMap::new(),
+            open_file: None,
             history: VecDeque::with_capacity(history_capacity.min(64)),
             history_capacity,
+        }
+    }
+
+    /// Restituisce una copia ordinata `(nome_file, contenuto)` del filesystem virtuale in memoria.
+    pub fn virtual_files_snapshot(&self) -> Vec<(String, String)> {
+        self.virtual_files
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    /// Inserisce o aggiorna un file nel filesystem virtuale in memoria (utile per test e precaricamento input).
+    pub fn set_virtual_file(&mut self, name: String, content: String) {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            self.virtual_files.insert(trimmed.to_string(), content);
         }
     }
 
@@ -511,6 +544,8 @@ impl Interpreter {
         self.trace_log.truncate(snap.trace_len);
         self.rng_state = snap.rng_state;
         self.sync_call_depth = snap.sync_call_depth;
+        self.virtual_files = snap.virtual_files;
+        self.open_file = snap.open_file;
         true
     }
 
@@ -544,6 +579,8 @@ impl Interpreter {
             trace_len: self.trace_log.len(),
             rng_state: self.rng_state,
             sync_call_depth: self.sync_call_depth,
+            virtual_files: self.virtual_files.clone(),
+            open_file: self.open_file.clone(),
         })
     }
 
@@ -1373,6 +1410,156 @@ impl Interpreter {
             }
             StmtKind::TurtleHome => {
                 self.turtle.home();
+                StepResult::Continue
+            }
+            StmtKind::Open { expression, mode } => {
+                let fname = match self.eval_expr(expression, program) {
+                    Ok(v) => v.display_string().trim().to_string(),
+                    Err(e) => {
+                        self.fail(e.clone());
+                        return StepResult::Error(e);
+                    }
+                };
+                if fname.is_empty() {
+                    let e = "Nome file vuoto nell'istruzione Apri.".to_string();
+                    self.fail(e.clone());
+                    return StepResult::Error(e);
+                }
+                match mode {
+                    FileMode::Write => {
+                        self.virtual_files.insert(fname.clone(), String::new());
+                        self.open_file = Some(OpenFileState {
+                            name: fname.clone(),
+                            mode: FileMode::Write,
+                            read_lines: Vec::new(),
+                            read_cursor: 0,
+                        });
+                        self.record_trace(format!("Apri {fname} (Scrittura)"), String::new());
+                        StepResult::Continue
+                    }
+                    FileMode::Read => {
+                        let Some(content) = self.virtual_files.get(&fname) else {
+                            let e = format!("File '{fname}' non trovato nel filesystem virtuale.");
+                            self.fail(e.clone());
+                            return StepResult::Error(e);
+                        };
+                        let read_lines: Vec<String> =
+                            content.lines().map(ToString::to_string).collect();
+                        self.open_file = Some(OpenFileState {
+                            name: fname.clone(),
+                            mode: FileMode::Read,
+                            read_lines,
+                            read_cursor: 0,
+                        });
+                        self.record_trace(format!("Apri {fname} (Lettura)"), String::new());
+                        StepResult::Continue
+                    }
+                }
+            }
+            StmtKind::Read { variable } => {
+                let Some(ref mut open_state) = self.open_file else {
+                    let e = "Nessun file aperto in modalità lettura.".to_string();
+                    self.fail(e.clone());
+                    return StepResult::Error(e);
+                };
+                if open_state.mode != FileMode::Read {
+                    let e = format!(
+                        "Il file '{}' è aperto in modalità scrittura, non lettura.",
+                        open_state.name
+                    );
+                    self.fail(e.clone());
+                    return StepResult::Error(e);
+                }
+                if open_state.read_cursor >= open_state.read_lines.len() {
+                    let e = format!(
+                        "Fine del file '{}' raggiunta (EOF): nessuna riga rimanente da leggere.",
+                        open_state.name
+                    );
+                    self.fail(e.clone());
+                    return StepResult::Error(e);
+                }
+                let raw_line = open_state.read_lines[open_state.read_cursor].clone();
+                open_state.read_cursor += 1;
+
+                let (var_name, idx_exprs) = match parse_target(variable) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.fail(e.clone());
+                        return StepResult::Error(e);
+                    }
+                };
+                let idx = match self.eval_target_index(&idx_exprs, program) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        self.fail(e.clone());
+                        return StepResult::Error(e);
+                    }
+                };
+                let var_type = self
+                    .call_stack
+                    .last()
+                    .and_then(|f| f.get(&var_name))
+                    .map(|e| e.var_type)
+                    .unwrap_or(VarType::String);
+                let parsed_val = match Value::parse_input(var_type, &raw_line) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let msg = format!("Errore lettura da file per '{var_name}': {e}");
+                        self.fail(msg.clone());
+                        return StepResult::Error(msg);
+                    }
+                };
+                let val_display = parsed_val.display_string();
+                if let Err(e) = self.assign_target(&var_name, idx.clone(), parsed_val) {
+                    self.fail(e.clone());
+                    return StepResult::Error(e);
+                }
+                let target_lbl = match idx {
+                    TargetIndex::Scalar => var_name,
+                    TargetIndex::Array1D(i) => format!("{var_name}[{i}]"),
+                    TargetIndex::Matrix2D(r, c) => format!("{var_name}[{r}][{c}]"),
+                };
+                self.record_trace(
+                    format!("Leggi file {target_lbl} ← {val_display}"),
+                    String::new(),
+                );
+                StepResult::Continue
+            }
+            StmtKind::Write { expression } => {
+                let open_name = match &self.open_file {
+                    Some(st) if st.mode == FileMode::Write => st.name.clone(),
+                    Some(st) => {
+                        let e = format!(
+                            "Il file '{}' è aperto in modalità lettura, non scrittura.",
+                            st.name
+                        );
+                        self.fail(e.clone());
+                        return StepResult::Error(e);
+                    }
+                    None => {
+                        let e = "Nessun file aperto in modalità scrittura.".to_string();
+                        self.fail(e.clone());
+                        return StepResult::Error(e);
+                    }
+                };
+                match self.eval_expr(expression, program) {
+                    Ok(val) => {
+                        let text = val.display_string();
+                        let entry = self.virtual_files.entry(open_name).or_default();
+                        entry.push_str(&text);
+                        entry.push('\n');
+                        self.record_trace(format!("Scrivi file {}", expression.trim()), text);
+                        StepResult::Continue
+                    }
+                    Err(e) => {
+                        self.fail(e.clone());
+                        StepResult::Error(e)
+                    }
+                }
+            }
+            StmtKind::Close => {
+                self.open_file = None;
+                self.record_trace("Chiudi file".into(), String::new());
                 StepResult::Continue
             }
         }
@@ -2361,6 +2548,14 @@ impl<'a> ExprParser<'a> {
                     _ => Err("Cols(m) richiede una matrice 2D.".into()),
                 }
             }
+            "eof" => {
+                need(0)?;
+                let at_eof = match &self.interp.open_file {
+                    Some(st) if st.mode == FileMode::Read => st.read_cursor >= st.read_lines.len(),
+                    _ => true,
+                };
+                Ok(Value::Boolean(at_eof))
+            }
             _ => {
                 // Valutazione sincrona di una funzione utente dentro un'espressione!
                 if let Some(fidx) = self
@@ -2388,6 +2583,8 @@ impl<'a> ExprParser<'a> {
                     sub.rng_state = self.interp.rng_state;
                     sub.steps = self.interp.steps;
                     sub.sync_call_depth = next_sync_depth;
+                    sub.virtual_files = std::mem::take(&mut self.interp.virtual_files);
+                    sub.open_file = self.interp.open_file.take();
                     let mut frame = StackFrame::new(func.name.clone(), fidx);
                     for (p, v) in func.params.iter().zip(args.iter().cloned()) {
                         let coerced = if p.is_array || p.is_matrix {
@@ -2407,16 +2604,21 @@ impl<'a> ExprParser<'a> {
                         stmts: Arc::from(func.body.as_slice()),
                         next_idx: 0,
                     }];
+                    let mut sub_err: Option<String> = None;
                     loop {
                         match sub.step(self.program) {
                             StepResult::Continue => {}
                             StepResult::Finished => break,
-                            StepResult::Error(e) => return Err(e),
+                            StepResult::Error(e) => {
+                                sub_err = Some(e);
+                                break;
+                            }
                             StepResult::WaitingInput => {
-                                return Err(
+                                sub_err = Some(
                                     "Input non supportato dentro una chiamata in espressione."
                                         .into(),
                                 );
+                                break;
                             }
                             StepResult::BreakpointHit(_) => {}
                         }
@@ -2424,6 +2626,11 @@ impl<'a> ExprParser<'a> {
                     self.interp.rng_state = sub.rng_state;
                     self.interp.steps = sub.steps;
                     self.interp.console.extend(sub.console);
+                    self.interp.virtual_files = sub.virtual_files;
+                    self.interp.open_file = sub.open_file;
+                    if let Some(e) = sub_err {
+                        return Err(e);
+                    }
                     if let Some(rt) = func.return_type {
                         let rv = sub
                             .call_stack
@@ -4149,5 +4356,197 @@ mod tests {
         assert!(!ei.finished);
         assert!(ei.error.is_none());
         assert!(ei.console.is_empty());
+    }
+
+    #[test]
+    fn file_io_write_read_eof_and_time_travel_step_back() {
+        let mut p = Program::new();
+        p.functions[0].body = vec![
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Declare {
+                    names: vec!["x".into(), "somma".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Assign {
+                    variable: "somma".into(),
+                    expression: "0".into(),
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Open {
+                    expression: "\"numeri.txt\"".into(),
+                    mode: FileMode::Write,
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Write {
+                    expression: "10".into(),
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Write {
+                    expression: "20".into(),
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Write {
+                    expression: "12".into(),
+                },
+            ),
+            Statement::new(p.alloc_id(), StmtKind::Close),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Open {
+                    expression: "\"numeri.txt\"".into(),
+                    mode: FileMode::Read,
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::While {
+                    condition: "!EOF()".into(),
+                    body: vec![
+                        Statement::new(
+                            p.alloc_id(),
+                            StmtKind::Read {
+                                variable: "x".into(),
+                            },
+                        ),
+                        Statement::new(
+                            p.alloc_id(),
+                            StmtKind::Assign {
+                                variable: "somma".into(),
+                                expression: "somma + x".into(),
+                            },
+                        ),
+                    ],
+                },
+            ),
+            Statement::new(p.alloc_id(), StmtKind::Close),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Output {
+                    expression: "somma".into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        let mut interp = Interpreter::start(&p);
+        // Step through Write("10") and Write("20")
+        for _ in 0..5 {
+            assert_eq!(interp.step(&p), StepResult::Continue);
+        }
+        assert_eq!(
+            interp.virtual_files_snapshot(),
+            vec![("numeri.txt".to_string(), "10\n20\n".to_string())]
+        );
+
+        // Step back once: "20\n" write must be undone cleanly!
+        assert!(interp.step_back());
+        assert_eq!(
+            interp.virtual_files_snapshot(),
+            vec![("numeri.txt".to_string(), "10\n".to_string())]
+        );
+
+        // Run to completion and verify sum == 42 and file content
+        while !interp.finished {
+            match interp.step(&p) {
+                StepResult::Continue | StepResult::Finished => {}
+                other => panic!("Esito inatteso File I/O: {other:?}"),
+            }
+        }
+        assert_eq!(interp.console.last().unwrap().text, "42");
+        assert_eq!(
+            interp.virtual_files_snapshot(),
+            vec![("numeri.txt".to_string(), "10\n20\n12\n".to_string())]
+        );
+
+        // Step back into the Read loop and re-run to verify cursor + EOF() rollback
+        for _ in 0..6 {
+            assert!(interp.step_back());
+        }
+        assert!(!interp.finished);
+        while !interp.finished {
+            match interp.step(&p) {
+                StepResult::Continue | StepResult::Finished => {}
+                other => panic!("Esito inatteso replay File I/O: {other:?}"),
+            }
+        }
+        assert_eq!(interp.console.last().unwrap().text, "42");
+    }
+
+    #[test]
+    fn file_io_preloaded_virtual_file_and_missing_file_error() {
+        let mut p = Program::new();
+        p.functions[0].body = vec![
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Declare {
+                    names: vec!["riga".into()],
+                    var_type: VarType::String,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Open {
+                    expression: "\"input.txt\"".into(),
+                    mode: FileMode::Read,
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::While {
+                    condition: "!EOF()".into(),
+                    body: vec![
+                        Statement::new(
+                            p.alloc_id(),
+                            StmtKind::Read {
+                                variable: "riga".into(),
+                            },
+                        ),
+                        Statement::new(
+                            p.alloc_id(),
+                            StmtKind::Output {
+                                expression: "riga".into(),
+                                newline: true,
+                            },
+                        ),
+                    ],
+                },
+            ),
+            Statement::new(p.alloc_id(), StmtKind::Close),
+        ];
+
+        // Missing file returns runtime error
+        let mut missing_interp = Interpreter::start(&p);
+        assert_eq!(missing_interp.step(&p), StepResult::Continue);
+        assert!(matches!(missing_interp.step(&p), StepResult::Error(_)));
+
+        // Preloaded virtual file succeeds
+        let mut interp = Interpreter::start(&p);
+        interp.set_virtual_file("input.txt".into(), "ciao\nmondo\n".into());
+        while !interp.finished {
+            match interp.step(&p) {
+                StepResult::Continue | StepResult::Finished => {}
+                other => panic!("Esito inatteso preloaded virtual file: {other:?}"),
+            }
+        }
+        let outputs: Vec<&str> = interp.console.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(outputs, vec!["ciao", "mondo"]);
     }
 }

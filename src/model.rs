@@ -72,6 +72,30 @@ impl TurnDirection {
     }
 }
 
+/// Modalità di apertura file in Flowgorithm v3 (`<open expression="..." mode="read|write"/>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum FileMode {
+    #[default]
+    Read,
+    Write,
+}
+
+impl FileMode {
+    pub fn fprg_name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
+
+    pub fn label_it(self) -> &'static str {
+        match self {
+            Self::Read => "Lettura",
+            Self::Write => "Scrittura",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parameter {
     pub name: String,
@@ -141,6 +165,17 @@ pub enum StmtKind {
         direction: TurnDirection,
     },
     TurtleHome,
+    Open {
+        expression: String,
+        mode: FileMode,
+    },
+    Read {
+        variable: String,
+    },
+    Write {
+        expression: String,
+    },
+    Close,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,9 +219,12 @@ impl Statement {
             } => variable.trim().is_empty() || start.trim().is_empty() || end.trim().is_empty(),
             StmtKind::Call { expression } => expression.trim().is_empty(),
             StmtKind::Comment { text } => text.trim().is_empty(),
-            StmtKind::Breakpoint { .. } | StmtKind::TurtleHome => false,
+            StmtKind::Breakpoint { .. } | StmtKind::TurtleHome | StmtKind::Close => false,
             StmtKind::TurtleForward { distance, .. } => distance.trim().is_empty(),
             StmtKind::TurtleTurn { angle, .. } => angle.trim().is_empty(),
+            StmtKind::Open { expression, .. } => expression.trim().is_empty(),
+            StmtKind::Read { variable } => variable.trim().is_empty(),
+            StmtKind::Write { expression } => expression.trim().is_empty(),
         }
     }
 
@@ -345,6 +383,28 @@ impl Statement {
                 }
             }
             StmtKind::TurtleHome => "Punto iniziale".into(),
+            StmtKind::Open { expression, mode } => {
+                if expression.trim().is_empty() {
+                    "Apri file".into()
+                } else {
+                    format!("Apri {} ({})", expression.trim(), mode.label_it())
+                }
+            }
+            StmtKind::Read { variable } => {
+                if variable.trim().is_empty() {
+                    "Leggi da file".into()
+                } else {
+                    format!("Leggi file {}", variable.trim())
+                }
+            }
+            StmtKind::Write { expression } => {
+                if expression.trim().is_empty() {
+                    "Scrivi su file".into()
+                } else {
+                    format!("Scrivi file {}", expression.trim())
+                }
+            }
+            StmtKind::Close => "Chiudi file".into(),
         }
     }
 }
@@ -1699,6 +1759,28 @@ fn write_stmts_xml(stmts: &[Statement], indent: usize, out: &mut String) {
             StmtKind::TurtleHome => {
                 out.push_str(&format!("{pad}<home/>\n"));
             }
+            StmtKind::Open { expression, mode } => {
+                out.push_str(&format!(
+                    "{pad}<open expression=\"{}\" mode=\"{}\"/>\n",
+                    xml_escape(expression),
+                    mode.fprg_name()
+                ));
+            }
+            StmtKind::Read { variable } => {
+                out.push_str(&format!(
+                    "{pad}<read variable=\"{}\"/>\n",
+                    xml_escape(variable)
+                ));
+            }
+            StmtKind::Write { expression } => {
+                out.push_str(&format!(
+                    "{pad}<write expression=\"{}\"/>\n",
+                    xml_escape(expression)
+                ));
+            }
+            StmtKind::Close => {
+                out.push_str(&format!("{pad}<close/>\n"));
+            }
         }
     }
 }
@@ -2077,6 +2159,33 @@ fn parse_stmts_until(
                         },
                     ),
                     "home" => Statement::new(id, StmtKind::TurtleHome),
+                    "open" => Statement::new(
+                        id,
+                        StmtKind::Open {
+                            expression: attrs.get("expression").cloned().unwrap_or_default(),
+                            mode: if attrs
+                                .get("mode")
+                                .is_some_and(|s| s.eq_ignore_ascii_case("write"))
+                            {
+                                FileMode::Write
+                            } else {
+                                FileMode::Read
+                            },
+                        },
+                    ),
+                    "read" => Statement::new(
+                        id,
+                        StmtKind::Read {
+                            variable: attrs.get("variable").cloned().unwrap_or_default(),
+                        },
+                    ),
+                    "write" => Statement::new(
+                        id,
+                        StmtKind::Write {
+                            expression: attrs.get("expression").cloned().unwrap_or_default(),
+                        },
+                    ),
+                    "close" => Statement::new(id, StmtKind::Close),
                     _ => {
                         *next_id -= 1;
                         continue;
@@ -2151,5 +2260,105 @@ mod tests {
         // Con matrici, cols= è serializzato e ricaricato fedelmente
         let xml_2d = Program::example_matrix_2d().to_fprg_xml();
         assert!(xml_2d.contains("cols=\"3\""));
+    }
+
+    #[test]
+    fn fprg_xml_round_trips_file_io_v3() {
+        let mut p = Program::new();
+        p.metadata.name = "File IO Test".into();
+        p.functions[0].body = vec![
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Open {
+                    expression: "\"dati.txt\"".into(),
+                    mode: FileMode::Write,
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Write {
+                    expression: "\"riga 1\"".into(),
+                },
+            ),
+            Statement::new(p.alloc_id(), StmtKind::Close),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Open {
+                    expression: "\"dati.txt\"".into(),
+                    mode: FileMode::Read,
+                },
+            ),
+            Statement::new(
+                p.alloc_id(),
+                StmtKind::Read {
+                    variable: "riga".into(),
+                },
+            ),
+            Statement::new(p.alloc_id(), StmtKind::Close),
+        ];
+
+        assert!(!p.functions[0].body[0].is_incomplete());
+        assert!(!p.functions[0].body[2].is_incomplete());
+        assert!(Statement::new(
+            99,
+            StmtKind::Open {
+                expression: String::new(),
+                mode: FileMode::Read,
+            },
+        )
+        .is_incomplete());
+        assert!(Statement::new(
+            100,
+            StmtKind::Read {
+                variable: "  ".into(),
+            },
+        )
+        .is_incomplete());
+        assert!(Statement::new(
+            101,
+            StmtKind::Write {
+                expression: String::new(),
+            },
+        )
+        .is_incomplete());
+        assert!(!Statement::new(102, StmtKind::Close).is_incomplete());
+
+        let xml = p.to_fprg_xml();
+        assert!(xml.contains("<open expression=\"&quot;dati.txt&quot;\" mode=\"write\"/>"));
+        assert!(xml.contains("<write expression=\"&quot;riga 1&quot;\"/>"));
+        assert!(xml.contains("<close/>"));
+        assert!(xml.contains("<open expression=\"&quot;dati.txt&quot;\" mode=\"read\"/>"));
+        assert!(xml.contains("<read variable=\"riga\"/>"));
+
+        let parsed = Program::from_fprg_xml(&xml).expect("XML file I/O should parse");
+        assert_eq!(parsed.functions[0].body.len(), 6);
+        assert_eq!(
+            parsed.functions[0].body[0].kind,
+            StmtKind::Open {
+                expression: "\"dati.txt\"".into(),
+                mode: FileMode::Write,
+            }
+        );
+        assert_eq!(
+            parsed.functions[0].body[1].kind,
+            StmtKind::Write {
+                expression: "\"riga 1\"".into(),
+            }
+        );
+        assert_eq!(parsed.functions[0].body[2].kind, StmtKind::Close);
+        assert_eq!(
+            parsed.functions[0].body[3].kind,
+            StmtKind::Open {
+                expression: "\"dati.txt\"".into(),
+                mode: FileMode::Read,
+            }
+        );
+        assert_eq!(
+            parsed.functions[0].body[4].kind,
+            StmtKind::Read {
+                variable: "riga".into(),
+            }
+        );
+        assert_eq!(parsed.functions[0].body[5].kind, StmtKind::Close);
     }
 }

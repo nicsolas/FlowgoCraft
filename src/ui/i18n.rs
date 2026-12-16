@@ -540,6 +540,115 @@ impl Lang {
             Self::En => format!("Failed to save class HTML report: {err}"),
         }
     }
+
+    pub fn fmt_py_import_error(self, err: &str) -> String {
+        match self {
+            Self::It => format!("Errore importazione Python: {err}"),
+            Self::En => format!("Python import error: {err}"),
+        }
+    }
+
+    pub fn fmt_imported_py(self, fname: &str) -> String {
+        match self {
+            Self::It => {
+                format!(
+                    "Importato da Python: {fname} (pronto per l'esecuzione o il salvataggio .fprg)"
+                )
+            }
+            Self::En => {
+                format!("Imported from Python: {fname} (ready to run or save as .fprg)")
+            }
+        }
+    }
+
+    pub fn fmt_share_error(self, err: &str) -> String {
+        match self {
+            Self::It => format!("Impossibile creare il link condivisibile: {err}"),
+            Self::En => format!("Unable to create shareable link: {err}"),
+        }
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn fmt_share_loaded(self, name: &str) -> String {
+        let label = if name.trim().is_empty() {
+            match self {
+                Self::It => "diagramma condiviso",
+                Self::En => "shared flowchart",
+            }
+        } else {
+            name.trim()
+        };
+        match self {
+            Self::It => format!("Caricato da link condiviso: {label}."),
+            Self::En => format!("Loaded from shared link: {label}."),
+        }
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn fmt_share_decode_error(self, err: &str) -> String {
+        match self {
+            Self::It => format!("Link condiviso non valido: {err}"),
+            Self::En => format!("Invalid shared link: {err}"),
+        }
+    }
+
+    pub fn fmt_step_back_tooltip(self, history_len: usize) -> String {
+        match self {
+            Self::It => {
+                format!("Passo indietro (Shift+F10 / Alt+← · {history_len} stati in cronologia)")
+            }
+            Self::En => {
+                format!("Step Back (Shift+F10 / Alt+← · {history_len} states in history)")
+            }
+        }
+    }
+
+    pub fn fmt_step_back_status(self, steps: usize) -> String {
+        match self {
+            Self::It => format!("Passo indietro · Passo {steps}"),
+            Self::En => format!("Stepped back · Step {steps}"),
+        }
+    }
+
+    pub fn fmt_problems_badge(self, errors: usize, warnings: usize) -> String {
+        let total = errors + warnings;
+        match self {
+            Self::It => {
+                if total == 0 {
+                    "0 problemi".into()
+                } else {
+                    format!("{errors} err · {warnings} avv")
+                }
+            }
+            Self::En => {
+                if total == 0 {
+                    "0 problems".into()
+                } else {
+                    format!("{errors} err · {warnings} warn")
+                }
+            }
+        }
+    }
+
+    pub fn fmt_renamed_var(self, old: &str, new: &str, count: usize) -> String {
+        match self {
+            Self::It => format!("Rinominata '{old}' → '{new}' ({count} occorrenze)."),
+            Self::En => format!("Renamed '{old}' → '{new}' ({count} occurrences)."),
+        }
+    }
+
+    pub fn fmt_find_matches(self, count: usize) -> String {
+        match self {
+            Self::It => format!("{count} risultati"),
+            Self::En => {
+                if count == 1 {
+                    "1 match".into()
+                } else {
+                    format!("{count} matches")
+                }
+            }
+        }
+    }
 }
 
 fn fmt_pts(v: f64) -> String {
@@ -981,6 +1090,56 @@ pub struct Strings {
     pub html_console_hdr: &'static str,
     pub html_trace_hdr: &'static str,
     pub html_trace_step: &'static str,
+
+    // v0.8.0: Python import, Share URL, Time-Travel, Zoom-to-Fit, Find/Rename, Problems, File I/O
+    pub menu_import_py: &'static str,
+    pub filter_py_source: &'static str,
+    pub status_py_exam_disabled: &'static str,
+    pub menu_copy_share_link: &'static str,
+    pub tb_share_link: &'static str,
+    pub status_share_copied: &'static str,
+    pub status_share_exam_disabled: &'static str,
+    pub menu_step_back: &'static str,
+    pub tb_step_back_disabled: &'static str,
+    pub menu_zoom_fit: &'static str,
+    pub tb_zoom_fit: &'static str,
+    pub menu_find_block: &'static str,
+    pub menu_rename_var: &'static str,
+    pub find_title: &'static str,
+    pub find_query_hint: &'static str,
+    pub find_no_matches: &'static str,
+    pub rename_title: &'static str,
+    pub rename_old_lbl: &'static str,
+    pub rename_new_lbl: &'static str,
+    pub rename_btn: &'static str,
+    pub rename_hint: &'static str,
+    pub tab_problems: &'static str,
+    pub problems_title: &'static str,
+    pub problems_none: &'static str,
+    pub problems_click_hint: &'static str,
+    pub vfiles_header: &'static str,
+    pub vfiles_empty: &'static str,
+    pub vfiles_add_hdr: &'static str,
+    pub vfiles_name_hint: &'static str,
+    pub vfiles_content_hint: &'static str,
+    pub vfiles_save_btn: &'static str,
+    pub status_vfile_saved: &'static str,
+    pub insert_sec_file_io: &'static str,
+    pub shape_file_open: &'static str,
+    pub shape_file_read: &'static str,
+    pub shape_file_write: &'static str,
+    pub shape_file_close: &'static str,
+    pub ed_open_title: &'static str,
+    pub ed_open_help: &'static str,
+    pub ed_open_expr: &'static str,
+    pub ed_open_mode: &'static str,
+    pub ed_open_mode_read: &'static str,
+    pub ed_open_mode_write: &'static str,
+    pub ed_read_title: &'static str,
+    pub ed_read_help: &'static str,
+    pub ed_write_title: &'static str,
+    pub ed_write_help: &'static str,
+    pub ed_close_title: &'static str,
 }
 
 pub const IT: Strings = Strings {
@@ -1418,6 +1577,57 @@ pub const IT: Strings = Strings {
     html_console_hdr: "Output Console",
     html_trace_hdr: "Tabella di Traccia",
     html_trace_step: "Passo",
+
+    menu_import_py: "Importa Python (.py)…",
+    filter_py_source: "Sorgente Python (.py)",
+    status_py_exam_disabled: "Importazione Python disattivata in Modalità Verifica.",
+    menu_copy_share_link: "Copia link condivisibile",
+    tb_share_link: "Copia link condivisibile (#share=...)",
+    status_share_copied: "Link condivisibile copiato negli appunti.",
+    status_share_exam_disabled: "Condivisione link disattivata in Modalità Verifica.",
+    menu_step_back: "Passo indietro (Shift+F10)",
+    tb_step_back_disabled: "Passo indietro (Shift+F10 / Alt+← · nessuna cronologia)",
+    menu_zoom_fit: "Adatta alla finestra (Ctrl+0)",
+    tb_zoom_fit: "Adatta alla finestra (Ctrl+0)",
+    menu_find_block: "Trova blocco… (Ctrl+F)",
+    menu_rename_var: "Rinomina variabile… (F2)",
+    find_title: "Trova blocco",
+    find_query_hint: "Cerca variabile, espressione, commento…",
+    find_no_matches: "Nessun blocco corrispondente.",
+    rename_title: "Rinomina variabile (sicuro)",
+    rename_old_lbl: "Variabile esistente:",
+    rename_new_lbl: "Nuovo nome:",
+    rename_btn: "Rinomina",
+    rename_hint:
+        "Sostituisce solo l'identificatore nella funzione corrente, preservando stringhe e chiamate.",
+    tab_problems: "Problemi",
+    problems_title: "Analisi statica (Problemi)",
+    problems_none: "Nessun problema rilevato nel diagramma.",
+    problems_click_hint: "Clicca un elemento per saltare al blocco.",
+    vfiles_header: "File virtuali",
+    vfiles_empty: "Nessun file virtuale presente.",
+    vfiles_add_hdr: "Aggiungi / Modifica file virtuale (per Apri/Leggi):",
+    vfiles_name_hint: "es. dati.txt",
+    vfiles_content_hint: "Una riga per valore…",
+    vfiles_save_btn: "Imposta file",
+    status_vfile_saved: "File virtuale salvato.",
+    insert_sec_file_io: "File I/O (v3)",
+    shape_file_open: "Apri file",
+    shape_file_read: "Leggi file",
+    shape_file_write: "Scrivi file",
+    shape_file_close: "Chiudi file",
+    ed_open_title: "Proprietà Apri file",
+    ed_open_help: "Apre un file virtuale in lettura o scrittura (Flowgorithm v3).",
+    ed_open_expr: "Espressione nome file (es. \"dati.txt\"):",
+    ed_open_mode: "Modalità:",
+    ed_open_mode_read: "Lettura (read)",
+    ed_open_mode_write: "Scrittura (write)",
+    ed_read_title: "Proprietà Leggi da file",
+    ed_read_help:
+        "Legge la riga successiva dal file aperto in lettura nella variabile indicata. Usa EOF() per verificare la fine del file.",
+    ed_write_title: "Proprietà Scrivi su file",
+    ed_write_help: "Scrive una riga nel file virtuale aperto in scrittura.",
+    ed_close_title: "Chiudi file",
 };
 
 pub const EN: Strings = Strings {
@@ -1848,6 +2058,57 @@ pub const EN: Strings = Strings {
     html_console_hdr: "Console Output",
     html_trace_hdr: "Trace Table",
     html_trace_step: "Step",
+
+    menu_import_py: "Import Python (.py)…",
+    filter_py_source: "Python Source (.py)",
+    status_py_exam_disabled: "Python import is disabled in Exam Mode.",
+    menu_copy_share_link: "Copy Shareable Link",
+    tb_share_link: "Copy shareable link (#share=...)",
+    status_share_copied: "Shareable link copied to clipboard.",
+    status_share_exam_disabled: "Shareable link is disabled in Exam Mode.",
+    menu_step_back: "Step Back (Shift+F10)",
+    tb_step_back_disabled: "Step Back (Shift+F10 / Alt+← · no history)",
+    menu_zoom_fit: "Zoom to Fit (Ctrl+0)",
+    tb_zoom_fit: "Zoom to Fit (Ctrl+0)",
+    menu_find_block: "Find Block… (Ctrl+F)",
+    menu_rename_var: "Rename Variable… (F2)",
+    find_title: "Find Block",
+    find_query_hint: "Search variable, expression, comment…",
+    find_no_matches: "No matching blocks.",
+    rename_title: "Safe Rename Variable",
+    rename_old_lbl: "Existing variable:",
+    rename_new_lbl: "New name:",
+    rename_btn: "Rename",
+    rename_hint:
+        "Replaces whole identifier tokens in the current function only, preserving strings and calls.",
+    tab_problems: "Problems",
+    problems_title: "Static Analysis (Problems)",
+    problems_none: "No issues detected in the flowchart.",
+    problems_click_hint: "Click an item to jump to that block.",
+    vfiles_header: "Virtual Files",
+    vfiles_empty: "No virtual files yet.",
+    vfiles_add_hdr: "Add / Edit virtual file (for Open/Read):",
+    vfiles_name_hint: "e.g. data.txt",
+    vfiles_content_hint: "One line per value…",
+    vfiles_save_btn: "Set File",
+    status_vfile_saved: "Virtual file saved.",
+    insert_sec_file_io: "File I/O (v3)",
+    shape_file_open: "Open File",
+    shape_file_read: "Read File",
+    shape_file_write: "Write File",
+    shape_file_close: "Close File",
+    ed_open_title: "Open File Properties",
+    ed_open_help: "Opens a virtual file for reading or writing (Flowgorithm v3).",
+    ed_open_expr: "Filename expression (e.g. \"data.txt\"):",
+    ed_open_mode: "Mode:",
+    ed_open_mode_read: "Read",
+    ed_open_mode_write: "Write",
+    ed_read_title: "Read File Properties",
+    ed_read_help:
+        "Reads the next line from the open read file into the target variable. Use EOF() to check for end of file.",
+    ed_write_title: "Write File Properties",
+    ed_write_help: "Writes a line to the open write virtual file.",
+    ed_close_title: "Close File",
 };
 
 #[cfg(test)]

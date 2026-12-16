@@ -141,6 +141,8 @@ fn load_program_from_file(path: &Path) -> Result<Program, String> {
         .to_ascii_lowercase();
     if ext == "cpp" || ext == "cc" || ext == "cxx" {
         cpp_import::import_cpp(&text)
+    } else if ext == "py" {
+        py_import::import_python(&text)
     } else if text.trim_start().starts_with("<?xml")
         || text.contains("<flowgorithm")
         || text.trim_start().starts_with("%PDF-")
@@ -242,8 +244,8 @@ fn run_grade_cli(args: &[String], lang: UiLang) -> Result<(), String> {
     }
     if files.is_empty() {
         return Err(match lang {
-            UiLang::It => "Specifica almeno un file .fprg / .cpp da valutare.".into(),
-            UiLang::En => "Specify at least one .fprg / .cpp file to grade.".into(),
+            UiLang::It => "Specifica almeno un file .fprg / .cpp / .py da valutare.".into(),
+            UiLang::En => "Specify at least one .fprg / .cpp / .py file to grade.".into(),
         });
     }
 
@@ -355,30 +357,30 @@ fn print_usage(lang: UiLang) {
             "FlowgoCraft v{}\n\
              \n\
              Uso:\n\
-             \x20 flowgocraft [file.fprg|file.cpp|file.flow]     Avvia l'editor grafico\n\
-             \x20 flowgocraft --exam [file.fprg]                 Avvia in Modalità Verifica (blocca Codifica, C++, AI/MCP)\n\
-             \x20 flowgocraft --cli <file>                       Esegue il diagramma da terminale\n\
-             \x20 flowgocraft --check <file1> [file2 ...]        Valida in batch file .fprg / .cpp\n\
-             \x20 flowgocraft --grade <suite.json> <file...>     Valuta consegne (--csv report.csv, --html report.html)\n\
-             \x20 flowgocraft --mcp                              Avvia il server MCP su stdio\n\
-             \x20 flowgocraft --lang <it|en> ...                 Imposta lingua interfaccia / CLI (Italiano o English)\n\
-             \x20 flowgocraft --version                          Mostra la versione corrente\n\
-             \x20 flowgocraft --help                             Mostra questo messaggio",
+             \x20 flowgocraft [file.fprg|file.cpp|file.py|file.flow] Avvia l'editor grafico\n\
+             \x20 flowgocraft --exam [file.fprg]                     Avvia in Modalità Verifica (blocca Codifica, C++/Python, AI/MCP)\n\
+             \x20 flowgocraft --cli <file>                           Esegue il diagramma da terminale\n\
+             \x20 flowgocraft --check <file1> [file2 ...]            Valida in batch file .fprg / .cpp / .py\n\
+             \x20 flowgocraft --grade <suite.json> <file...>         Valuta consegne (--csv report.csv, --html report.html)\n\
+             \x20 flowgocraft --mcp                                  Avvia il server MCP su stdio\n\
+             \x20 flowgocraft --lang <it|en> ...                     Imposta lingua interfaccia / CLI (Italiano o English)\n\
+             \x20 flowgocraft --version                              Mostra la versione corrente\n\
+             \x20 flowgocraft --help                                 Mostra questo messaggio",
             updater::CURRENT_VERSION
         ),
         UiLang::En => println!(
             "FlowgoCraft v{}\n\
              \n\
              Usage:\n\
-             \x20 flowgocraft [file.fprg|file.cpp|file.flow]     Launch the graphical editor\n\
-             \x20 flowgocraft --exam [file.fprg]                 Launch in Exam Mode (locks Code, C++, AI/MCP)\n\
-             \x20 flowgocraft --cli <file>                       Execute a flowchart in the terminal\n\
-             \x20 flowgocraft --check <file1> [file2 ...]        Batch-validate .fprg / .cpp files\n\
-             \x20 flowgocraft --grade <suite.json> <file...>     Auto-grade submissions (--csv report.csv, --html report.html)\n\
-             \x20 flowgocraft --mcp                              Start the stdio MCP server\n\
-             \x20 flowgocraft --lang <it|en> ...                 Set UI / CLI language (Italian or English)\n\
-             \x20 flowgocraft --version                          Show current version\n\
-             \x20 flowgocraft --help                             Show this help message",
+             \x20 flowgocraft [file.fprg|file.cpp|file.py|file.flow] Launch the graphical editor\n\
+             \x20 flowgocraft --exam [file.fprg]                     Launch in Exam Mode (locks Code, C++/Python, AI/MCP)\n\
+             \x20 flowgocraft --cli <file>                           Execute a flowchart in the terminal\n\
+             \x20 flowgocraft --check <file1> [file2 ...]            Batch-validate .fprg / .cpp / .py files\n\
+             \x20 flowgocraft --grade <suite.json> <file...>         Auto-grade submissions (--csv report.csv, --html report.html)\n\
+             \x20 flowgocraft --mcp                                  Start the stdio MCP server\n\
+             \x20 flowgocraft --lang <it|en> ...                     Set UI / CLI language (Italian or English)\n\
+             \x20 flowgocraft --version                              Show current version\n\
+             \x20 flowgocraft --help                                 Show this help message",
             updater::CURRENT_VERSION
         ),
     }
@@ -493,6 +495,9 @@ fn main() {
     console_error_panic_hook::set_once();
 
     let (exam_mode, lang_override) = web_io::parse_url_params();
+    let hash = web_io::location_hash();
+    let shared_program =
+        share::extract_share_payload_from_hash(&hash).map(share::decode_share_payload);
 
     wasm_bindgen_futures::spawn_local(async move {
         let Some(window) = web_sys::window() else {
@@ -516,7 +521,12 @@ fn main() {
                 canvas,
                 web_options,
                 Box::new(move |cc| {
-                    Ok(Box::new(ui::FlowApp::new_web(cc, exam_mode, lang_override)))
+                    Ok(Box::new(ui::FlowApp::new_web(
+                        cc,
+                        exam_mode,
+                        lang_override,
+                        shared_program,
+                    )))
                 }),
             )
             .await;

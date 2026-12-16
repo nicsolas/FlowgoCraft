@@ -1,5 +1,6 @@
+use crate::analyzer::{rename_variable_in_function, search_blocks};
 use crate::canvas::draw_mini_shape;
-use crate::model::{ForDirection, Function, Parameter, StmtKind, TurnDirection, VarType};
+use crate::model::{FileMode, ForDirection, Function, Parameter, StmtKind, TurnDirection, VarType};
 use crate::settings::AppSettings;
 use crate::theme::mix_color;
 use crate::ui::{FlowApp, FunctionEditor};
@@ -191,6 +192,49 @@ impl FlowApp {
                     }
                 });
 
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(t.insert_sec_file_io).small().strong());
+                ui.horizontal(|ui| {
+                    if draw_mini_shape(ui, "file_open", t.shape_file_open, sz, &self.palette)
+                        .clicked()
+                    {
+                        chosen = Some((
+                            StmtKind::Open {
+                                expression: "\"dati.txt\"".into(),
+                                mode: FileMode::Read,
+                            },
+                            true,
+                        ));
+                    }
+                    if draw_mini_shape(ui, "file_close", t.shape_file_close, sz, &self.palette)
+                        .clicked()
+                    {
+                        chosen = Some((StmtKind::Close, false));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if draw_mini_shape(ui, "file_read", t.shape_file_read, sz, &self.palette)
+                        .clicked()
+                    {
+                        chosen = Some((
+                            StmtKind::Read {
+                                variable: String::new(),
+                            },
+                            true,
+                        ));
+                    }
+                    if draw_mini_shape(ui, "file_write", t.shape_file_write, sz, &self.palette)
+                        .clicked()
+                    {
+                        chosen = Some((
+                            StmtKind::Write {
+                                expression: String::new(),
+                            },
+                            true,
+                        ));
+                    }
+                });
+
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui
@@ -344,6 +388,25 @@ impl FlowApp {
                 t.ed_tturn_help,
             ),
             StmtKind::TurtleHome => (t.ed_thome_title, "turtle_home", "Home", ""),
+            StmtKind::Open { .. } => (
+                t.ed_open_title,
+                "file_open",
+                t.shape_file_open,
+                t.ed_open_help,
+            ),
+            StmtKind::Read { .. } => (
+                t.ed_read_title,
+                "file_read",
+                t.shape_file_read,
+                t.ed_read_help,
+            ),
+            StmtKind::Write { .. } => (
+                t.ed_write_title,
+                "file_write",
+                t.shape_file_write,
+                t.ed_write_help,
+            ),
+            StmtKind::Close => (t.ed_close_title, "file_close", t.shape_file_close, ""),
         };
 
         egui::Window::new(title)
@@ -578,7 +641,37 @@ impl FlowApp {
                             ui.radio_value(direction, TurnDirection::Left, t.ed_turn_left);
                         });
                     }
-                    StmtKind::TurtleHome => {}
+                    StmtKind::TurtleHome | StmtKind::Close => {}
+                    StmtKind::Open { expression, mode } => {
+                        ui.label(t.ed_open_expr);
+                        ui.add(
+                            egui::TextEdit::singleline(expression)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("\"dati.txt\""),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label(t.ed_open_mode);
+                            ui.radio_value(mode, FileMode::Read, t.ed_open_mode_read);
+                            ui.radio_value(mode, FileMode::Write, t.ed_open_mode_write);
+                        });
+                    }
+                    StmtKind::Read { variable } => {
+                        ui.label(t.ed_input_var);
+                        ui.add(
+                            egui::TextEdit::singleline(variable)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(t.ed_input_hint),
+                        );
+                    }
+                    StmtKind::Write { expression } => {
+                        ui.label(t.ed_output_expr);
+                        ui.add(
+                            egui::TextEdit::singleline(expression)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(t.ed_output_hint),
+                        );
+                    }
                 }
 
                 if let Some(err) = &ed.error {
@@ -611,6 +704,7 @@ impl FlowApp {
                 stmt.kind = ed.kind;
             }
             self.stop_execution();
+            self.refresh_diagnostics();
             if !self.exam_mode {
                 AppSettings::save_autosave(&self.program);
             }
@@ -702,6 +796,7 @@ impl FlowApp {
                     self.push_undo();
                     self.program.functions.remove(i);
                     self.current_func = 0;
+                    self.refresh_diagnostics();
                 }
             }
             if let Some(i) = edit_idx {
@@ -871,6 +966,7 @@ impl FlowApp {
                         self.current_func = self.program.functions.len() - 1;
                     }
                     self.func_editor = None;
+                    self.refresh_diagnostics();
                 }
             } else if cancel || !open {
                 self.func_editor = None;
@@ -1085,6 +1181,144 @@ impl FlowApp {
             }
             if !open {
                 self.show_update_modal = false;
+            }
+        }
+    }
+
+    // =========================================================================
+    // Modali Trova Blocco (Ctrl+F) e Rinomina Variabile Sicura (F2)
+    // =========================================================================
+
+    pub(super) fn render_find_and_rename_modals(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
+        let t = lang.tr();
+
+        if self.show_find_dialog {
+            let mut open = true;
+            let mut jump_target: Option<(String, usize)> = None;
+            let matches = search_blocks(&self.program, &self.find_query);
+            egui::Window::new(t.find_title)
+                .id(Id::new("fg_find_block"))
+                .collapsible(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.set_min_width(400.0);
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.find_query)
+                                .desired_width(290.0)
+                                .hint_text(t.find_query_hint),
+                        );
+                        if !self.find_query.trim().is_empty() {
+                            ui.label(
+                                egui::RichText::new(lang.fmt_find_matches(matches.len()))
+                                    .small()
+                                    .weak(),
+                            );
+                        }
+                    });
+                    ui.separator();
+                    if self.find_query.trim().is_empty() {
+                        ui.label(egui::RichText::new(t.find_query_hint).small().weak());
+                    } else if matches.is_empty() {
+                        ui.label(egui::RichText::new(t.find_no_matches).small().weak());
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("fg_find_results")
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                for m in &matches {
+                                    let label = format!("[{}] {}", m.func_name, m.snippet);
+                                    if ui
+                                        .selectable_label(
+                                            self.selected_stmt == Some(m.stmt_id),
+                                            label,
+                                        )
+                                        .clicked()
+                                    {
+                                        jump_target = Some((m.func_name.clone(), m.stmt_id));
+                                    }
+                                }
+                            });
+                    }
+                });
+            if let Some((func_name, stmt_id)) = jump_target {
+                self.jump_to_block(&func_name, Some(stmt_id));
+            }
+            if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.show_find_dialog = false;
+            }
+        }
+
+        if self.show_rename_dialog {
+            let mut open = true;
+            let mut do_rename = false;
+            let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            egui::Window::new(t.rename_title)
+                .id(Id::new("fg_rename_var"))
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.set_min_width(360.0);
+                    ui.label(egui::RichText::new(t.rename_hint).small().weak());
+                    ui.add_space(6.0);
+                    ui.label(t.rename_old_lbl);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.rename_old)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(t.rename_new_lbl);
+                    let new_edit = ui.add(
+                        egui::TextEdit::singleline(&mut self.rename_new)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if new_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        do_rename = true;
+                    }
+                    if let Some(err) = &self.rename_error {
+                        ui.add_space(4.0);
+                        ui.colored_label(Color32::from_rgb(190, 45, 45), err);
+                    }
+                    ui.add_space(10.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(t.cancel).clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .button(egui::RichText::new(t.rename_btn).strong())
+                            .clicked()
+                        {
+                            do_rename = true;
+                        }
+                    });
+                });
+
+            if do_rename {
+                let old_name = self.rename_old.trim().to_string();
+                let new_name = self.rename_new.trim().to_string();
+                let mut candidate_func = self.program.functions[self.current_func].clone();
+                match rename_variable_in_function(&mut candidate_func, &old_name, &new_name) {
+                    Ok(count) => {
+                        self.push_undo();
+                        self.program.functions[self.current_func] = candidate_func;
+                        self.stop_execution();
+                        self.refresh_diagnostics();
+                        if !self.exam_mode {
+                            AppSettings::save_autosave(&self.program);
+                        }
+                        self.status = lang.fmt_renamed_var(&old_name, &new_name, count);
+                        self.rename_error = None;
+                        self.show_rename_dialog = false;
+                    }
+                    Err(e) => {
+                        self.rename_error = Some(e);
+                    }
+                }
+            } else if cancel || !open {
+                self.rename_error = None;
+                self.show_rename_dialog = false;
             }
         }
     }
