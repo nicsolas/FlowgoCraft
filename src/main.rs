@@ -7,6 +7,7 @@ mod grader;
 #[cfg(not(target_arch = "wasm32"))]
 mod mcp;
 mod model;
+mod py_import;
 mod settings;
 mod share;
 mod theme;
