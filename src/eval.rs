@@ -1,6 +1,7 @@
 use crate::model::{ForDirection, Function, Program, Statement, StmtKind, TurnDirection, VarType};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 /// Valore tipizzato a runtime di Flowgorithm.
 #[derive(Clone, Debug, PartialEq)]
@@ -269,7 +270,7 @@ pub enum TargetIndex {
     Matrix2D(usize, usize),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingInput {
     pub var_name: String,
     pub index: TargetIndex,
@@ -280,18 +281,18 @@ pub struct PendingInput {
 #[derive(Clone, Debug)]
 enum ExecFrame {
     Block {
-        stmts: Vec<Statement>,
+        stmts: Arc<[Statement]>,
         next_idx: usize,
     },
     While {
         stmt_id: usize,
         condition: String,
-        body: Vec<Statement>,
+        body: Arc<[Statement]>,
     },
     Do {
         stmt_id: usize,
         condition: String,
-        body: Vec<Statement>,
+        body: Arc<[Statement]>,
         first_run: bool,
     },
     For {
@@ -300,7 +301,7 @@ enum ExecFrame {
         end_val: i64,
         direction: ForDirection,
         step_val: i64,
-        body: Vec<Statement>,
+        body: Arc<[Statement]>,
         initialized: bool,
         start_expr: String,
         end_expr: String,
@@ -326,7 +327,7 @@ pub enum StepResult {
 }
 
 /// Riga della Tabella di Traccia (Trace Table) registrata durante l'esecuzione.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraceRow {
     pub step: usize,
     pub stmt_text: String,
@@ -342,6 +343,39 @@ pub struct StackFrameSnapshot {
     pub depth: usize,
     /// Variabili locali del frame: `(nome, etichetta_tipo, valore_formattato)`.
     pub locals: Vec<(String, String, String)>,
+}
+
+/// Capacità predefinita del buffer circolare di cronologia per Time-Travel Debugging ("Passo indietro").
+pub const DEFAULT_HISTORY_CAPACITY: usize = 300;
+
+/// Istantanea leggera dello stato osservabile dell'interprete registrata prima di ogni transizione.
+/// Non include mai il buffer `history` stesso per evitare copie ricorsive o crescita quadratica.
+#[derive(Clone, Debug)]
+struct InterpreterSnapshot {
+    call_stack: Vec<StackFrame>,
+    exec_stack: Vec<ExecFrame>,
+    console_len: usize,
+    /// Se l'ultima voce in console era un `Output` non ancora terminato da newline, conserva il
+    /// suo contenuto precedente per ripristinare eventuali concatenazioni in-place.
+    console_last_unfinished: Option<ConsoleEntry>,
+    turtle_x: f64,
+    turtle_y: f64,
+    turtle_angle_deg: f64,
+    turtle_used: bool,
+    turtle_segments_len: usize,
+    /// Se il passo ha superato il limite di 25.000 segmenti espellendo `segments[0]`, conserva il
+    /// segmento rimosso per poterlo reinserire in testa su `step_back()`.
+    turtle_evicted_front: Option<TurtleSegment>,
+    current_stmt_id: Option<usize>,
+    current_func_idx: usize,
+    pending_input: Option<PendingInput>,
+    steps: usize,
+    finished: bool,
+    error: Option<String>,
+    last_written: Option<(String, TargetIndex)>,
+    trace_len: usize,
+    rng_state: u64,
+    sync_call_depth: usize,
 }
 
 /// Interprete passo-passo completo di Flowgorithm.
@@ -362,6 +396,8 @@ pub struct Interpreter {
     pub trace_log: Vec<TraceRow>,
     rng_state: u64,
     sync_call_depth: usize,
+    history: VecDeque<InterpreterSnapshot>,
+    history_capacity: usize,
 }
 
 fn rng_seed() -> u64 {
@@ -380,11 +416,22 @@ fn rng_seed() -> u64 {
 
 impl Interpreter {
     pub fn start(program: &Program) -> Self {
-        let main_body = program
+        Self::start_with_history_capacity(program, DEFAULT_HISTORY_CAPACITY)
+    }
+
+    /// Avvia l'interprete senza registrare la cronologia di Time-Travel Debugging
+    /// (utile per esecuzioni headless veloci o sotto-chiamate sincrone in espressioni).
+    pub fn start_without_history(program: &Program) -> Self {
+        Self::start_with_history_capacity(program, 0)
+    }
+
+    /// Avvia l'interprete con un buffer circolare di cronologia di capacità massima configurabile.
+    pub fn start_with_history_capacity(program: &Program, history_capacity: usize) -> Self {
+        let main_body: Arc<[Statement]> = program
             .functions
             .first()
-            .map(|f| f.body.clone())
-            .unwrap_or_default();
+            .map(|f| Arc::from(f.body.as_slice()))
+            .unwrap_or_else(|| Arc::from([]));
         let main_name = program
             .functions
             .first()
@@ -409,6 +456,110 @@ impl Interpreter {
             trace_log: Vec::new(),
             rng_state: seed ^ 0x9E37_79B9_7F4A_7C15,
             sync_call_depth: 0,
+            history: VecDeque::with_capacity(history_capacity.min(64)),
+            history_capacity,
+        }
+    }
+
+    /// Restituisce `true` se è disponibile almeno uno stato precedente a cui tornare indietro.
+    #[allow(dead_code)]
+    pub fn can_step_back(&self) -> bool {
+        !self.history.is_empty()
+    }
+
+    /// Numero di snapshot attualmente presenti nel buffer circolare di cronologia.
+    #[allow(dead_code)]
+    pub fn history_len(&self) -> usize {
+        self.history.len()
+    }
+
+    /// Ripristina lo snapshot di esecuzione immediatamente precedente (Time-Travel Debugging).
+    /// Restituisce `true` se il ripristino è avvenuto, `false` se la cronologia è vuota.
+    /// Non aggiunge alcuna nuova voce alla cronologia.
+    #[allow(dead_code)]
+    pub fn step_back(&mut self) -> bool {
+        let Some(snap) = self.history.pop_back() else {
+            return false;
+        };
+        self.call_stack = snap.call_stack;
+        self.exec_stack = snap.exec_stack;
+        self.console.truncate(snap.console_len);
+        if let Some(prev_last) = snap.console_last_unfinished {
+            if snap.console_len > 0 && self.console.len() == snap.console_len {
+                if let Some(last) = self.console.last_mut() {
+                    *last = prev_last;
+                }
+            }
+        }
+        self.turtle.x = snap.turtle_x;
+        self.turtle.y = snap.turtle_y;
+        self.turtle.angle_deg = snap.turtle_angle_deg;
+        self.turtle.used = snap.turtle_used;
+        if let Some(evicted_front) = snap.turtle_evicted_front {
+            self.turtle.segments.pop();
+            self.turtle.segments.insert(0, evicted_front);
+        } else {
+            self.turtle.segments.truncate(snap.turtle_segments_len);
+        }
+        self.current_stmt_id = snap.current_stmt_id;
+        self.current_func_idx = snap.current_func_idx;
+        self.pending_input = snap.pending_input;
+        self.steps = snap.steps;
+        self.finished = snap.finished;
+        self.error = snap.error;
+        self.last_written = snap.last_written;
+        self.trace_log.truncate(snap.trace_len);
+        self.rng_state = snap.rng_state;
+        self.sync_call_depth = snap.sync_call_depth;
+        true
+    }
+
+    fn capture_snapshot(&self) -> Option<InterpreterSnapshot> {
+        if self.history_capacity == 0 {
+            return None;
+        }
+        let console_last_unfinished = self
+            .console
+            .last()
+            .filter(|e| e.kind == ConsoleKind::Output && !e.finished_line)
+            .cloned();
+        Some(InterpreterSnapshot {
+            call_stack: self.call_stack.clone(),
+            exec_stack: self.exec_stack.clone(),
+            console_len: self.console.len(),
+            console_last_unfinished,
+            turtle_x: self.turtle.x,
+            turtle_y: self.turtle.y,
+            turtle_angle_deg: self.turtle.angle_deg,
+            turtle_used: self.turtle.used,
+            turtle_segments_len: self.turtle.segments.len(),
+            turtle_evicted_front: None,
+            current_stmt_id: self.current_stmt_id,
+            current_func_idx: self.current_func_idx,
+            pending_input: self.pending_input.clone(),
+            steps: self.steps,
+            finished: self.finished,
+            error: self.error.clone(),
+            last_written: self.last_written.clone(),
+            trace_len: self.trace_log.len(),
+            rng_state: self.rng_state,
+            sync_call_depth: self.sync_call_depth,
+        })
+    }
+
+    fn commit_history_snapshot(&mut self, snap: InterpreterSnapshot) {
+        if self.history_capacity == 0 {
+            return;
+        }
+        while self.history.len() >= self.history_capacity {
+            self.history.pop_front();
+        }
+        self.history.push_back(snap);
+    }
+
+    fn push_history_snapshot(&mut self) {
+        if let Some(snap) = self.capture_snapshot() {
+            self.commit_history_snapshot(snap);
         }
     }
 
@@ -555,6 +706,7 @@ impl Interpreter {
             return Ok(());
         };
         let val = Value::parse_input(req.var_type, raw)?;
+        let pre_snapshot = self.capture_snapshot();
         let frame = self
             .call_stack
             .last_mut()
@@ -617,6 +769,9 @@ impl Interpreter {
             finished_line: true,
         });
         self.pending_input = None;
+        if let Some(snap) = pre_snapshot {
+            self.commit_history_snapshot(snap);
+        }
         Ok(())
     }
 
@@ -627,6 +782,7 @@ impl Interpreter {
         if self.pending_input.is_some() {
             return StepResult::WaitingInput;
         }
+        self.push_history_snapshot();
         self.steps += 1;
         if self.steps > 100_000 {
             let msg = "Esecuzione interrotta dopo 100.000 passaggi: possibile ciclo infinito."
@@ -679,7 +835,7 @@ impl Interpreter {
                             self.exec_stack.push(ExecFrame::While {
                                 stmt_id,
                                 condition,
-                                body: body.clone(),
+                                body: Arc::clone(&body),
                             });
                             self.exec_stack.push(ExecFrame::Block {
                                 stmts: body,
@@ -706,7 +862,7 @@ impl Interpreter {
                         self.exec_stack.push(ExecFrame::Do {
                             stmt_id,
                             condition,
-                            body: body.clone(),
+                            body: Arc::clone(&body),
                             first_run: false,
                         });
                         self.exec_stack.push(ExecFrame::Block {
@@ -724,7 +880,7 @@ impl Interpreter {
                             self.exec_stack.push(ExecFrame::Do {
                                 stmt_id,
                                 condition,
-                                body: body.clone(),
+                                body: Arc::clone(&body),
                                 first_run: false,
                             });
                             self.exec_stack.push(ExecFrame::Block {
@@ -825,7 +981,7 @@ impl Interpreter {
                             end_val,
                             direction,
                             step_val,
-                            body: body.clone(),
+                            body: Arc::clone(&body),
                             initialized: true,
                             start_expr,
                             end_expr,
@@ -846,11 +1002,11 @@ impl Interpreter {
                     body_pushed,
                 } => {
                     if !body_pushed {
-                        let body = program
+                        let body: Arc<[Statement]> = program
                             .functions
                             .get(func_idx)
-                            .map(|f| f.body.clone())
-                            .unwrap_or_default();
+                            .map(|f| Arc::from(f.body.as_slice()))
+                            .unwrap_or_else(|| Arc::from([]));
                         self.current_func_idx = func_idx;
                         self.exec_stack.push(ExecFrame::FunctionCall {
                             func_idx,
@@ -1100,7 +1256,7 @@ impl Interpreter {
                 Ok(true) => {
                     if !true_branch.is_empty() {
                         self.exec_stack.push(ExecFrame::Block {
-                            stmts: true_branch.clone(),
+                            stmts: Arc::from(true_branch.as_slice()),
                             next_idx: 0,
                         });
                     }
@@ -1109,7 +1265,7 @@ impl Interpreter {
                 Ok(false) => {
                     if !false_branch.is_empty() {
                         self.exec_stack.push(ExecFrame::Block {
-                            stmts: false_branch.clone(),
+                            stmts: Arc::from(false_branch.as_slice()),
                             next_idx: 0,
                         });
                     }
@@ -1124,7 +1280,7 @@ impl Interpreter {
                 self.exec_stack.push(ExecFrame::While {
                     stmt_id: stmt.id,
                     condition: condition.clone(),
-                    body: body.clone(),
+                    body: Arc::from(body.as_slice()),
                 });
                 StepResult::Continue
             }
@@ -1132,7 +1288,7 @@ impl Interpreter {
                 self.exec_stack.push(ExecFrame::Do {
                     stmt_id: stmt.id,
                     condition: condition.clone(),
-                    body: body.clone(),
+                    body: Arc::from(body.as_slice()),
                     first_run: true,
                 });
                 StepResult::Continue
@@ -1151,7 +1307,7 @@ impl Interpreter {
                     end_val: 0,
                     direction: *direction,
                     step_val: 1,
-                    body: body.clone(),
+                    body: Arc::from(body.as_slice()),
                     initialized: false,
                     start_expr: start.clone(),
                     end_expr: end.clone(),
@@ -1188,6 +1344,12 @@ impl Interpreter {
             StmtKind::TurtleForward { distance, pen_down } => {
                 match self.eval_expr(distance, program).and_then(|v| v.as_f64()) {
                     Ok(d) => {
+                        if *pen_down && self.turtle.segments.len() >= 25_000 {
+                            if let Some(last_snap) = self.history.back_mut() {
+                                last_snap.turtle_evicted_front =
+                                    self.turtle.segments.first().cloned();
+                            }
+                        }
                         self.turtle.forward(d, *pen_down);
                         StepResult::Continue
                     }
@@ -2222,7 +2384,7 @@ impl<'a> ExprParser<'a> {
                             "Errore di Stack Overflow: troppe chiamate ricorsive annidate.".into(),
                         );
                     }
-                    let mut sub = Box::new(Interpreter::start(self.program));
+                    let mut sub = Box::new(Interpreter::start_without_history(self.program));
                     sub.rng_state = self.interp.rng_state;
                     sub.steps = self.interp.steps;
                     sub.sync_call_depth = next_sync_depth;
@@ -2242,7 +2404,7 @@ impl<'a> ExprParser<'a> {
                     }
                     sub.call_stack = vec![frame];
                     sub.exec_stack = vec![ExecFrame::Block {
-                        stmts: func.body.clone(),
+                        stmts: Arc::from(func.body.as_slice()),
                         next_idx: 0,
                     }];
                     loop {
@@ -3341,5 +3503,651 @@ mod tests {
         }
         assert!(err_u.unwrap().contains("non ha ancora un valore"));
         assert_eq!(interp_u.console.last().unwrap().kind, ConsoleKind::Error);
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct ObservableState {
+        call_stack: Vec<StackFrameSnapshot>,
+        current_stmt_id: Option<usize>,
+        current_func_idx: usize,
+        console: Vec<ConsoleEntry>,
+        trace_log: Vec<TraceRow>,
+        last_written: Option<(String, TargetIndex)>,
+        pending_input: Option<PendingInput>,
+        steps: usize,
+        finished: bool,
+        error: Option<String>,
+        turtle_x: f64,
+        turtle_y: f64,
+        turtle_angle_deg: f64,
+        turtle_used: bool,
+        turtle_segments: Vec<TurtleSegment>,
+    }
+
+    impl ObservableState {
+        fn capture(interp: &Interpreter) -> Self {
+            Self {
+                call_stack: interp.call_stack_snapshot(),
+                current_stmt_id: interp.current_stmt_id,
+                current_func_idx: interp.current_func_idx,
+                console: interp.console.clone(),
+                trace_log: interp.trace_log.clone(),
+                last_written: interp.last_written.clone(),
+                pending_input: interp.pending_input.clone(),
+                steps: interp.steps,
+                finished: interp.finished,
+                error: interp.error.clone(),
+                turtle_x: interp.turtle.x,
+                turtle_y: interp.turtle.y,
+                turtle_angle_deg: interp.turtle.angle_deg,
+                turtle_used: interp.turtle.used,
+                turtle_segments: interp.turtle.segments.clone(),
+            }
+        }
+    }
+
+    #[test]
+    fn time_travel_loop_if_matrix_console_and_rng_reverts_and_replays_identically() {
+        let mut prog = Program::new();
+        let d_mat = prog.alloc_id();
+        let d_vars = prog.alloc_id();
+        let a_sum = prog.alloc_id();
+        let f_r = prog.alloc_id();
+        let f_c = prog.alloc_id();
+        let s_if = prog.alloc_id();
+        let a_diag = prog.alloc_id();
+        let a_off = prog.alloc_id();
+        let a_acc = prog.alloc_id();
+        let a_rnd = prog.alloc_id();
+        let o_prefix = prog.alloc_id();
+        let o_suffix = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_mat,
+                StmtKind::Declare {
+                    names: vec!["m".into()],
+                    var_type: VarType::Integer,
+                    is_array: true,
+                    array_size: "2".into(),
+                    array_cols: "2".into(),
+                },
+            ),
+            Statement::new(
+                d_vars,
+                StmtKind::Declare {
+                    names: vec!["r".into(), "c".into(), "tot".into(), "rnd".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                a_sum,
+                StmtKind::Assign {
+                    variable: "tot".into(),
+                    expression: "0".into(),
+                },
+            ),
+            Statement::new(
+                f_r,
+                StmtKind::For {
+                    variable: "r".into(),
+                    start: "0".into(),
+                    end: "1".into(),
+                    direction: ForDirection::Increasing,
+                    step: "1".into(),
+                    body: vec![Statement::new(
+                        f_c,
+                        StmtKind::For {
+                            variable: "c".into(),
+                            start: "0".into(),
+                            end: "1".into(),
+                            direction: ForDirection::Increasing,
+                            step: "1".into(),
+                            body: vec![
+                                Statement::new(
+                                    s_if,
+                                    StmtKind::If {
+                                        condition: "r == c".into(),
+                                        true_branch: vec![Statement::new(
+                                            a_diag,
+                                            StmtKind::Assign {
+                                                variable: "m[r][c]".into(),
+                                                expression: "(r + 1) * 10".into(),
+                                            },
+                                        )],
+                                        false_branch: vec![Statement::new(
+                                            a_off,
+                                            StmtKind::Assign {
+                                                variable: "m[r][c]".into(),
+                                                expression: "r + c".into(),
+                                            },
+                                        )],
+                                    },
+                                ),
+                                Statement::new(
+                                    a_acc,
+                                    StmtKind::Assign {
+                                        variable: "tot".into(),
+                                        expression: "tot + m[r][c]".into(),
+                                    },
+                                ),
+                            ],
+                        },
+                    )],
+                },
+            ),
+            Statement::new(
+                a_rnd,
+                StmtKind::Assign {
+                    variable: "rnd".into(),
+                    expression: "Random(10000)".into(),
+                },
+            ),
+            Statement::new(
+                o_prefix,
+                StmtKind::Output {
+                    expression: "\"TOT=\"".into(),
+                    newline: false,
+                },
+            ),
+            Statement::new(
+                o_suffix,
+                StmtKind::Output {
+                    expression: "tot & \",RND=\" & rnd".into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        let mut interp = Interpreter::start(&prog);
+        assert!(!interp.can_step_back());
+        assert_eq!(interp.history_len(), 0);
+        assert!(!interp.step_back());
+
+        // Esecuzione in avanti registrando lo stato osservabile a ogni passo
+        let mut timeline = vec![ObservableState::capture(&interp)];
+        loop {
+            match interp.step(&prog) {
+                StepResult::Continue => timeline.push(ObservableState::capture(&interp)),
+                StepResult::Finished => {
+                    timeline.push(ObservableState::capture(&interp));
+                    break;
+                }
+                other => panic!("Esito inatteso: {other:?}"),
+            }
+        }
+        let final_state = timeline.last().unwrap().clone();
+        assert!(final_state.finished);
+        assert!(final_state
+            .console
+            .last()
+            .unwrap()
+            .text
+            .starts_with("TOT=32,RND="));
+        assert!(timeline.len() > 20 && timeline.len() < DEFAULT_HISTORY_CAPACITY);
+
+        // Chiamare `step()` dopo `Finished` non deve aggiungere snapshot duplicati
+        let hist_before_noop = interp.history_len();
+        assert_eq!(interp.step(&prog), StepResult::Finished);
+        assert_eq!(interp.history_len(), hist_before_noop);
+
+        // Passo indietro completo fino allo stato iniziale, verificando ogni singolo passo
+        for expected in timeline.iter().rev().skip(1) {
+            assert!(interp.can_step_back());
+            let prev_len = interp.history_len();
+            assert!(interp.step_back());
+            assert_eq!(interp.history_len(), prev_len - 1);
+            assert_eq!(&ObservableState::capture(&interp), expected);
+        }
+        assert!(!interp.can_step_back());
+        assert_eq!(interp.history_len(), 0);
+        assert!(!interp.step_back());
+
+        // Riesecuzione in avanti: deve produrre stato finale e valore Random() 100% identici
+        let mut replay_timeline = vec![ObservableState::capture(&interp)];
+        loop {
+            match interp.step(&prog) {
+                StepResult::Continue => replay_timeline.push(ObservableState::capture(&interp)),
+                StepResult::Finished => {
+                    replay_timeline.push(ObservableState::capture(&interp));
+                    break;
+                }
+                other => panic!("Esito inatteso nel replay: {other:?}"),
+            }
+        }
+        assert_eq!(replay_timeline, timeline);
+        assert_eq!(ObservableState::capture(&interp), final_state);
+    }
+
+    #[test]
+    fn time_travel_steps_back_across_input_submission() {
+        let mut prog = Program::new();
+        let d_n = prog.alloc_id();
+        let i_n = prog.alloc_id();
+        let a_res = prog.alloc_id();
+        let o_res = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_n,
+                StmtKind::Declare {
+                    names: vec!["n".into(), "doppio".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                i_n,
+                StmtKind::Input {
+                    variable: "n".into(),
+                },
+            ),
+            Statement::new(
+                a_res,
+                StmtKind::Assign {
+                    variable: "doppio".into(),
+                    expression: "n * 2".into(),
+                },
+            ),
+            Statement::new(
+                o_res,
+                StmtKind::Output {
+                    expression: "doppio".into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        let mut interp = Interpreter::start(&prog);
+        assert_eq!(interp.step(&prog), StepResult::Continue); // Declare
+        let before_input_stmt = ObservableState::capture(&interp);
+
+        assert_eq!(interp.step(&prog), StepResult::WaitingInput); // Input
+        let waiting_state = ObservableState::capture(&interp);
+        assert!(waiting_state.pending_input.is_some());
+        let hist_at_wait = interp.history_len();
+
+        // Chiamare `step()` in attesa di input o `submit_input` invalido non deve sporcare la cronologia
+        assert_eq!(interp.step(&prog), StepResult::WaitingInput);
+        assert_eq!(interp.history_len(), hist_at_wait);
+        assert!(interp.submit_input("non_un_numero").is_err());
+        assert_eq!(interp.history_len(), hist_at_wait);
+        assert_eq!(ObservableState::capture(&interp), waiting_state);
+
+        // Inserisce input valido "10" ed esegue un passo ulteriore
+        interp.submit_input("10").unwrap();
+        assert_eq!(interp.history_len(), hist_at_wait + 1);
+        assert!(interp.pending_input.is_none());
+        assert_eq!(interp.console.len(), 1);
+        assert_eq!(interp.trace_log.len(), 1);
+        assert_eq!(interp.last_written, Some(("n".into(), TargetIndex::Scalar)));
+
+        assert_eq!(interp.step(&prog), StepResult::Continue); // doppio = n * 2 (= 20)
+        assert_eq!(
+            interp.call_stack[0].get("doppio").unwrap().value,
+            Value::Integer(20)
+        );
+
+        // Torna indietro di 1 passo (prima di `doppio = n * 2`)
+        assert!(interp.step_back());
+        assert_eq!(
+            interp.call_stack[0].get("doppio").unwrap().value,
+            Value::Unassigned(VarType::Integer)
+        );
+        assert!(interp.pending_input.is_none());
+
+        // Torna indietro di 1 altro passo: attraversa `submit_input` e rientra pulito in `WaitingInput`
+        assert!(interp.step_back());
+        assert_eq!(ObservableState::capture(&interp), waiting_state);
+        assert!(interp.pending_input.is_some());
+        assert!(interp.console.is_empty());
+        assert!(interp.trace_log.is_empty());
+        assert_eq!(interp.last_written, None);
+        assert_eq!(interp.step(&prog), StepResult::WaitingInput);
+
+        // Torna indietro ancora una volta prima del blocco `Input`, poi riprende in avanti
+        assert!(interp.step_back());
+        assert_eq!(ObservableState::capture(&interp), before_input_stmt);
+        assert!(interp.pending_input.is_none());
+
+        assert_eq!(interp.step(&prog), StepResult::WaitingInput);
+        interp.submit_input("25").unwrap();
+        while !interp.finished {
+            match interp.step(&prog) {
+                StepResult::Continue | StepResult::Finished => {}
+                other => panic!("Esito inatteso dopo nuovo input: {other:?}"),
+            }
+        }
+        assert_eq!(interp.console.last().unwrap().text, "50");
+    }
+
+    #[test]
+    fn time_travel_steps_back_across_recursive_function_calls() {
+        use crate::model::Parameter;
+
+        let mut prog = Program::new();
+        let mut f_fact = Function {
+            name: "Fattoriale".into(),
+            params: vec![Parameter {
+                name: "n".into(),
+                var_type: VarType::Integer,
+                is_array: false,
+                is_matrix: false,
+            }],
+            return_type: Some(VarType::Integer),
+            return_var: "ris".into(),
+            body: Vec::new(),
+        };
+        let s_if = prog.alloc_id();
+        let s_base = prog.alloc_id();
+        let s_decl = prog.alloc_id();
+        let s_rec = prog.alloc_id();
+        let s_mul = prog.alloc_id();
+        f_fact.body.push(Statement::new(
+            s_if,
+            StmtKind::If {
+                condition: "n <= 1".into(),
+                true_branch: vec![Statement::new(
+                    s_base,
+                    StmtKind::Assign {
+                        variable: "ris".into(),
+                        expression: "1".into(),
+                    },
+                )],
+                false_branch: vec![
+                    Statement::new(
+                        s_decl,
+                        StmtKind::Declare {
+                            names: vec!["sub".into()],
+                            var_type: VarType::Integer,
+                            is_array: false,
+                            array_size: String::new(),
+                            array_cols: String::new(),
+                        },
+                    ),
+                    Statement::new(
+                        s_rec,
+                        StmtKind::Assign {
+                            variable: "sub".into(),
+                            expression: "Fattoriale(n - 1)".into(),
+                        },
+                    ),
+                    Statement::new(
+                        s_mul,
+                        StmtKind::Assign {
+                            variable: "ris".into(),
+                            expression: "n * sub".into(),
+                        },
+                    ),
+                ],
+            },
+        ));
+        prog.functions.push(f_fact);
+
+        let d_ans = prog.alloc_id();
+        let a_call = prog.alloc_id();
+        let o_res = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_ans,
+                StmtKind::Declare {
+                    names: vec!["ans".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                a_call,
+                StmtKind::Assign {
+                    variable: "ans".into(),
+                    expression: "Fattoriale(5)".into(),
+                },
+            ),
+            Statement::new(
+                o_res,
+                StmtKind::Output {
+                    expression: "ans".into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        let mut interp = Interpreter::start(&prog);
+        let mut snapshots = vec![interp.call_stack_snapshot()];
+        let mut peak_idx = 0usize;
+        let mut peak_depth = 1usize;
+
+        loop {
+            match interp.step(&prog) {
+                StepResult::Continue => {
+                    let snap = interp.call_stack_snapshot();
+                    if snap.len() > peak_depth {
+                        peak_depth = snap.len();
+                        peak_idx = snapshots.len();
+                    }
+                    snapshots.push(snap);
+                }
+                StepResult::Finished => {
+                    snapshots.push(interp.call_stack_snapshot());
+                    break;
+                }
+                other => panic!("Esito inatteso in Fattoriale(5): {other:?}"),
+            }
+        }
+        assert_eq!(peak_depth, 6);
+        assert_eq!(interp.console.last().unwrap().text, "120");
+        assert_eq!(interp.call_stack_snapshot().len(), 1);
+
+        // Step back da Finished risalendo attraverso lo srotolamento ricorsivo fino al picco e poi a Main
+        for idx in (0..snapshots.len() - 1).rev() {
+            assert!(interp.step_back());
+            assert_eq!(interp.call_stack_snapshot(), snapshots[idx]);
+            if idx == peak_idx {
+                assert_eq!(interp.call_stack_snapshot().len(), 6);
+                assert_eq!(interp.current_func_idx, 1);
+            }
+        }
+        assert!(!interp.can_step_back());
+        assert_eq!(interp.call_stack_snapshot().len(), 1);
+        assert_eq!(interp.current_func_idx, 0);
+
+        // Avanza di nuovo fino al termine e verifica che il risultato sia identico
+        while !interp.finished {
+            match interp.step(&prog) {
+                StepResult::Continue | StepResult::Finished => {}
+                other => panic!("Esito inatteso nel replay ricorsivo: {other:?}"),
+            }
+        }
+        assert_eq!(interp.console.last().unwrap().text, "120");
+    }
+
+    #[test]
+    fn time_travel_ring_buffer_caps_at_300_and_supports_without_history() {
+        let mut prog = Program::new();
+        let d_i = prog.alloc_id();
+        let a_s = prog.alloc_id();
+        let f_loop = prog.alloc_id();
+        let a_add = prog.alloc_id();
+        let o_sum = prog.alloc_id();
+        prog.functions[0].body = vec![
+            Statement::new(
+                d_i,
+                StmtKind::Declare {
+                    names: vec!["i".into(), "s".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                a_s,
+                StmtKind::Assign {
+                    variable: "s".into(),
+                    expression: "0".into(),
+                },
+            ),
+            Statement::new(
+                f_loop,
+                StmtKind::For {
+                    variable: "i".into(),
+                    start: "1".into(),
+                    end: "250".into(),
+                    direction: ForDirection::Increasing,
+                    step: "1".into(),
+                    body: vec![Statement::new(
+                        a_add,
+                        StmtKind::Assign {
+                            variable: "s".into(),
+                            expression: "s + i".into(),
+                        },
+                    )],
+                },
+            ),
+            Statement::new(
+                o_sum,
+                StmtKind::Output {
+                    expression: "s".into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        // 250 iterazioni del ciclo For eseguono > 500 passaggi totali
+        let mut interp = Interpreter::start(&prog);
+        let mut total_steps = 0usize;
+        while !interp.finished {
+            match interp.step(&prog) {
+                StepResult::Continue | StepResult::Finished => {
+                    total_steps += 1;
+                    assert!(interp.history_len() <= DEFAULT_HISTORY_CAPACITY);
+                }
+                other => panic!("Esito inatteso nel test ring buffer: {other:?}"),
+            }
+        }
+        assert!(total_steps > DEFAULT_HISTORY_CAPACITY + 100);
+        assert_eq!(interp.history_len(), DEFAULT_HISTORY_CAPACITY);
+        assert_eq!(interp.console.last().unwrap().text, "31375");
+
+        // Deve poter tornare indietro esattamente 300 volte e poi restituire false
+        let mut back_count = 0usize;
+        while interp.step_back() {
+            back_count += 1;
+        }
+        assert_eq!(back_count, DEFAULT_HISTORY_CAPACITY);
+        assert!(!interp.can_step_back());
+        assert_eq!(interp.history_len(), 0);
+        assert!(!interp.step_back());
+        assert!(!interp.finished);
+
+        // Riprendere l'esecuzione in avanti deve comunque raggiungere lo stesso risultato finale
+        while !interp.finished {
+            match interp.step(&prog) {
+                StepResult::Continue | StepResult::Finished => {}
+                other => panic!("Esito inatteso dopo 300 step_back: {other:?}"),
+            }
+        }
+        assert_eq!(interp.console.last().unwrap().text, "31375");
+
+        // Verifica modalità headless `start_without_history`
+        let mut fast = Interpreter::start_without_history(&prog);
+        while !fast.finished {
+            match fast.step(&prog) {
+                StepResult::Continue | StepResult::Finished => {
+                    assert_eq!(fast.history_len(), 0);
+                    assert!(!fast.can_step_back());
+                }
+                other => panic!("Esito inatteso senza cronologia: {other:?}"),
+            }
+        }
+        assert!(!fast.step_back());
+        assert_eq!(fast.console.last().unwrap().text, "31375");
+    }
+
+    #[test]
+    fn time_travel_reverts_turtle_and_runtime_error_state() {
+        // 1) Grafica Tartaruga
+        let turtle_prog = Program::example_turtle_star();
+        let mut interp = Interpreter::start(&turtle_prog);
+        let mut before_finish = None;
+        while !interp.finished {
+            let snap = ObservableState::capture(&interp);
+            match interp.step(&turtle_prog) {
+                StepResult::Continue => {}
+                StepResult::Finished => {
+                    before_finish = Some(snap);
+                    break;
+                }
+                other => panic!("Esito inatteso tartaruga: {other:?}"),
+            }
+        }
+        assert_eq!(interp.turtle.segments.len(), 36);
+        let final_segments = interp.turtle.segments.clone();
+
+        // Torna indietro di 10 passi e verifica che i segmenti della tartaruga diminuiscano
+        assert!(interp.step_back());
+        assert_eq!(ObservableState::capture(&interp), before_finish.unwrap());
+        for _ in 0..9 {
+            assert!(interp.step_back());
+        }
+        assert!(interp.turtle.segments.len() < 36);
+
+        // Torna in avanti e verifica segmenti finali identici
+        while !interp.finished {
+            assert!(!matches!(interp.step(&turtle_prog), StepResult::Error(_)));
+        }
+        assert_eq!(interp.turtle.segments, final_segments);
+
+        // 2) Ripristino pulito da errore a runtime (divisione per zero)
+        let mut err_prog = Program::new();
+        let d = err_prog.alloc_id();
+        let a = err_prog.alloc_id();
+        let bad = err_prog.alloc_id();
+        err_prog.functions[0].body = vec![
+            Statement::new(
+                d,
+                StmtKind::Declare {
+                    names: vec!["x".into()],
+                    var_type: VarType::Integer,
+                    is_array: false,
+                    array_size: String::new(),
+                    array_cols: String::new(),
+                },
+            ),
+            Statement::new(
+                a,
+                StmtKind::Assign {
+                    variable: "x".into(),
+                    expression: "10".into(),
+                },
+            ),
+            Statement::new(
+                bad,
+                StmtKind::Output {
+                    expression: "x / 0".into(),
+                    newline: true,
+                },
+            ),
+        ];
+
+        let mut ei = Interpreter::start(&err_prog);
+        assert_eq!(ei.step(&err_prog), StepResult::Continue);
+        assert_eq!(ei.step(&err_prog), StepResult::Continue);
+        let state_before_error = ObservableState::capture(&ei);
+        assert!(matches!(ei.step(&err_prog), StepResult::Error(_)));
+        assert!(ei.finished);
+        assert!(ei.error.is_some());
+        assert_eq!(ei.console.last().unwrap().kind, ConsoleKind::Error);
+
+        assert!(ei.step_back());
+        assert_eq!(ObservableState::capture(&ei), state_before_error);
+        assert!(!ei.finished);
+        assert!(ei.error.is_none());
+        assert!(ei.console.is_empty());
     }
 }
