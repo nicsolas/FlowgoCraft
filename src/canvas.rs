@@ -1,6 +1,7 @@
 use crate::model::{Function, InsertLocation, Statement, StmtKind};
 use crate::theme::{color_to_hex, mix_color, BlockStyle, Palette};
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
+use std::collections::{HashMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -79,6 +80,23 @@ pub struct FlowchartRenderResult {
     pub content_size: Vec2,
 }
 
+/// Opzioni overlay per il rendering del canvas (sottoalberi comprimibili e badge diagnostici).
+#[allow(dead_code)]
+#[derive(Clone, Debug, Default)]
+pub struct CanvasOverlayOptions<'a> {
+    pub collapsed_blocks: Option<&'a HashSet<usize>>,
+    /// Map of `stmt_id -> (is_error, tooltip_message)` for static analyzer badges on blocks.
+    pub diagnostics: Option<&'a HashMap<usize, (bool, String)>>,
+}
+
+/// Risultato completo del rendering con overlay (base + eventuale toggle di compressione).
+#[allow(dead_code)]
+#[derive(Clone, Debug, Default)]
+pub struct FlowchartRenderResultEx {
+    pub base: FlowchartRenderResult,
+    pub toggle_collapse: Option<usize>,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Metrics {
     left: f32,
@@ -98,6 +116,14 @@ struct ArrowSlot {
 struct DrawnNode {
     id: usize,
     rect: Rect,
+}
+
+#[derive(Clone, Debug)]
+struct CollapseToggle {
+    stmt_id: usize,
+    rect: Rect,
+    collapsed: bool,
+    hidden_count: usize,
 }
 
 struct LayoutConfig {
@@ -138,8 +164,61 @@ impl LayoutConfig {
     }
 }
 
+const COLLAPSED_STUB_GAP: f32 = 10.0;
+const COLLAPSED_STUB_H: f32 = 22.0;
+
+fn count_subtree_stmts(stmts: &[Statement]) -> usize {
+    let mut total = 0;
+    for stmt in stmts {
+        total += 1;
+        total += count_children(stmt);
+    }
+    total
+}
+
+fn count_children(stmt: &Statement) -> usize {
+    match &stmt.kind {
+        StmtKind::If {
+            true_branch,
+            false_branch,
+            ..
+        } => count_subtree_stmts(true_branch) + count_subtree_stmts(false_branch),
+        StmtKind::While { body, .. } | StmtKind::Do { body, .. } | StmtKind::For { body, .. } => {
+            count_subtree_stmts(body)
+        }
+        _ => 0,
+    }
+}
+
+fn is_stmt_collapsed(stmt: &Statement, collapsed: Option<&HashSet<usize>>) -> bool {
+    count_children(stmt) > 0 && collapsed.is_some_and(|set| set.contains(&stmt.id))
+}
+
+fn collapsed_stub_label(hidden_count: usize) -> String {
+    if hidden_count == 1 {
+        "... +1 blocco".to_string()
+    } else {
+        format!("... +{hidden_count} blocchi")
+    }
+}
+
+fn collapsed_stub_width(hidden_count: usize, cfg: &LayoutConfig) -> f32 {
+    let label = collapsed_stub_label(hidden_count);
+    let char_w = 6.6 * cfg.zoom;
+    (label.chars().count() as f32 * char_w + 22.0 * cfg.zoom)
+        .clamp(96.0 * cfg.zoom, 200.0 * cfg.zoom)
+}
+
 /// Misura una lista di istruzioni (compresi gli spazi per le frecce tra un blocco e l'altro).
 fn measure_list(stmts: &[Statement], cfg: &LayoutConfig) -> Metrics {
+    measure_list_with_collapsed(stmts, cfg, None)
+}
+
+fn measure_list_with_collapsed(
+    stmts: &[Statement],
+    cfg: &LayoutConfig,
+    collapsed: Option<&HashSet<usize>>,
+) -> Metrics {
     if stmts.is_empty() {
         return Metrics {
             left: 24.0 * cfg.zoom,
@@ -151,7 +230,7 @@ fn measure_list(stmts: &[Statement], cfg: &LayoutConfig) -> Metrics {
     let mut right: f32 = 0.0;
     let mut height: f32 = cfg.v_gap; // freccia in ingresso prima del primo blocco
     for stmt in stmts {
-        let m = measure_stmt(stmt, cfg);
+        let m = measure_stmt_with_collapsed(stmt, cfg, collapsed);
         left = left.max(m.left);
         right = right.max(m.right);
         height += m.height + cfg.v_gap;
@@ -163,7 +242,11 @@ fn measure_list(stmts: &[Statement], cfg: &LayoutConfig) -> Metrics {
     }
 }
 
-fn measure_stmt(stmt: &Statement, cfg: &LayoutConfig) -> Metrics {
+fn measure_stmt_with_collapsed(
+    stmt: &Statement,
+    cfg: &LayoutConfig,
+    collapsed: Option<&HashSet<usize>>,
+) -> Metrics {
     let label = clean_single_line(&stmt.display_text());
     let w = cfg.text_width(&label);
     match &stmt.kind {
@@ -174,8 +257,17 @@ fn measure_stmt(stmt: &Statement, cfg: &LayoutConfig) -> Metrics {
         } => {
             let dw = (w * 0.65).max(74.0 * cfg.zoom);
             let dh = (cfg.node_h * 1.48).max(58.0 * cfg.zoom);
-            let fm = measure_list(false_branch, cfg);
-            let tm = measure_list(true_branch, cfg);
+            if is_stmt_collapsed(stmt, collapsed) {
+                let hidden = count_children(stmt);
+                let half = dw.max(collapsed_stub_width(hidden, cfg) * 0.5);
+                return Metrics {
+                    left: half,
+                    right: half,
+                    height: dh + (COLLAPSED_STUB_GAP + COLLAPSED_STUB_H) * cfg.zoom,
+                };
+            }
+            let fm = measure_list_with_collapsed(false_branch, cfg, collapsed);
+            let tm = measure_list_with_collapsed(true_branch, cfg, collapsed);
             let min_off = dw + cfg.branch_gap + 28.0 * cfg.zoom;
             let fx = (dw + cfg.branch_gap + fm.right).max(min_off);
             let tx = (dw + cfg.branch_gap + tm.left).max(min_off);
@@ -190,7 +282,16 @@ fn measure_stmt(stmt: &Statement, cfg: &LayoutConfig) -> Metrics {
         StmtKind::While { body, .. } | StmtKind::For { body, .. } => {
             let hw = (w * 0.56).max(72.0 * cfg.zoom);
             let hh = cfg.node_h;
-            let bm = measure_list(body, cfg);
+            if is_stmt_collapsed(stmt, collapsed) {
+                let hidden = count_children(stmt);
+                let half = hw.max(collapsed_stub_width(hidden, cfg) * 0.5);
+                return Metrics {
+                    left: half,
+                    right: half,
+                    height: hh + (COLLAPSED_STUB_GAP + COLLAPSED_STUB_H) * cfg.zoom,
+                };
+            }
+            let bm = measure_list_with_collapsed(body, cfg, collapsed);
             let body_x = (hw + cfg.branch_gap + bm.left).max(hw + 52.0 * cfg.zoom);
             let total_h = hh + 12.0 * cfg.zoom + bm.height + 22.0 * cfg.zoom;
             Metrics {
@@ -202,7 +303,16 @@ fn measure_stmt(stmt: &Statement, cfg: &LayoutConfig) -> Metrics {
         StmtKind::Do { body, .. } => {
             let hw = (w * 0.56).max(72.0 * cfg.zoom);
             let hh = cfg.node_h;
-            let bm = measure_list(body, cfg);
+            if is_stmt_collapsed(stmt, collapsed) {
+                let hidden = count_children(stmt);
+                let half = hw.max(collapsed_stub_width(hidden, cfg) * 0.5);
+                return Metrics {
+                    left: half,
+                    right: half,
+                    height: hh + (COLLAPSED_STUB_GAP + COLLAPSED_STUB_H) * cfg.zoom,
+                };
+            }
+            let bm = measure_list_with_collapsed(body, cfg, collapsed);
             let body_x = (hw + cfg.branch_gap + bm.left).max(hw + 52.0 * cfg.zoom);
             let total_h = cfg.junction_r * 2.0 + 12.0 * cfg.zoom + bm.height + 16.0 * cfg.zoom + hh;
             Metrics {
@@ -252,6 +362,54 @@ pub fn flowchart_content_size(func: &Function, zoom: f32) -> Vec2 {
     )
 }
 
+/// Restituisce la dimensione logica (in pixel) del diagramma tenendo conto dei sottoalberi compressi.
+#[allow(dead_code)]
+pub fn flowchart_content_size_with_collapsed(
+    func: &Function,
+    zoom: f32,
+    collapsed: &HashSet<usize>,
+) -> Vec2 {
+    let cfg = LayoutConfig::new(zoom);
+    let body_metrics = measure_list_with_collapsed(&func.body, &cfg, Some(collapsed));
+    let margin = 56.0 * zoom;
+    let term_half = cfg
+        .term_w
+        .max(cfg.text_width(&func.display_header()))
+        .max(cfg.text_width(&func.display_footer()))
+        * 0.5;
+    let total_left = body_metrics.left.max(term_half) + margin;
+    let total_right = body_metrics.right.max(term_half) + margin;
+    Vec2::new(
+        total_left + total_right,
+        cfg.term_h * 2.0 + body_metrics.height + margin * 2.0,
+    )
+}
+
+/// Calcola il fattore di zoom in `[0.5, 2.0]` per adattare l'intera funzione in `available_size`
+/// con un margine confortevole.
+#[allow(dead_code)]
+pub fn compute_zoom_to_fit(
+    func: &Function,
+    available_size: egui::Vec2,
+    collapsed: &HashSet<usize>,
+) -> f32 {
+    if !available_size.x.is_finite()
+        || !available_size.y.is_finite()
+        || available_size.x <= 0.0
+        || available_size.y <= 0.0
+    {
+        return 1.0;
+    }
+    let base = flowchart_content_size_with_collapsed(func, 1.0, collapsed);
+    if base.x <= 0.0 || base.y <= 0.0 {
+        return 1.0;
+    }
+    const FIT_PADDING_FACTOR: f32 = 0.94;
+    let fit_x = (available_size.x * FIT_PADDING_FACTOR) / base.x;
+    let fit_y = (available_size.y * FIT_PADDING_FACTOR) / base.y;
+    fit_x.min(fit_y).clamp(0.5, 2.0)
+}
+
 /// Disegna l'intero diagramma strutturato di una funzione e restituisce eventuali azioni utente.
 #[allow(clippy::too_many_arguments, dead_code)]
 pub fn render_flowchart(
@@ -263,6 +421,7 @@ pub fn render_flowchart(
     executing_id: Option<usize>,
     error_id: Option<usize>,
 ) -> Vec<CanvasAction> {
+    let default_overlays = CanvasOverlayOptions::default();
     render_flowchart_impl(
         ui,
         func,
@@ -272,7 +431,9 @@ pub fn render_flowchart(
         executing_id,
         error_id,
         None,
+        &default_overlays,
     )
+    .base
     .actions
 }
 
@@ -288,6 +449,7 @@ pub fn render_flowchart_interactive(
     error_id: Option<usize>,
     drag_state: &mut CanvasDragState,
 ) -> FlowchartRenderResult {
+    let default_overlays = CanvasOverlayOptions::default();
     render_flowchart_impl(
         ui,
         func,
@@ -297,6 +459,34 @@ pub fn render_flowchart_interactive(
         executing_id,
         error_id,
         Some(drag_state),
+        &default_overlays,
+    )
+    .base
+}
+
+/// Disegna il diagramma interattivo con supporto a sottoalberi comprimibili e badge diagnostici live.
+#[allow(clippy::too_many_arguments, dead_code)]
+pub fn render_flowchart_with_overlays(
+    ui: &mut egui::Ui,
+    func: &Function,
+    palette: &Palette,
+    zoom: f32,
+    selected_id: Option<usize>,
+    executing_id: Option<usize>,
+    error_id: Option<usize>,
+    drag_state: &mut CanvasDragState,
+    overlays: &CanvasOverlayOptions<'_>,
+) -> FlowchartRenderResultEx {
+    render_flowchart_impl(
+        ui,
+        func,
+        palette,
+        zoom,
+        selected_id,
+        executing_id,
+        error_id,
+        Some(drag_state),
+        overlays,
     )
 }
 
@@ -310,12 +500,18 @@ fn render_flowchart_impl(
     executing_id: Option<usize>,
     error_id: Option<usize>,
     mut drag_state: Option<&mut CanvasDragState>,
-) -> FlowchartRenderResult {
+    overlays: &CanvasOverlayOptions<'_>,
+) -> FlowchartRenderResultEx {
     let cfg = LayoutConfig::new(zoom);
-    let body_metrics = measure_list(&func.body, &cfg);
+    let body_metrics = measure_list_with_collapsed(&func.body, &cfg, overlays.collapsed_blocks);
     let margin = 56.0 * zoom;
-    let total_left = body_metrics.left.max(cfg.term_w * 0.5) + margin;
-    let total_right = body_metrics.right.max(cfg.term_w * 0.5) + margin;
+    let term_half = cfg
+        .term_w
+        .max(cfg.text_width(&func.display_header()))
+        .max(cfg.text_width(&func.display_footer()))
+        * 0.5;
+    let total_left = body_metrics.left.max(term_half) + margin;
+    let total_right = body_metrics.right.max(term_half) + margin;
     let content_w = (total_left + total_right).max(ui.available_width());
     let content_h =
         (cfg.term_h * 2.0 + body_metrics.height + margin * 2.0).max(ui.available_height());
@@ -345,6 +541,7 @@ fn render_flowchart_impl(
 
     let mut slots = Vec::new();
     let mut nodes = Vec::new();
+    let mut collapse_toggles = Vec::new();
 
     // Terminatore iniziale (Inizio / NomeFunzione)
     let start_rect = Rect::from_center_size(
@@ -375,8 +572,10 @@ fn render_flowchart_impl(
         selected_id,
         executing_id,
         error_id,
+        overlays.collapsed_blocks,
         &mut slots,
         &mut nodes,
+        &mut collapse_toggles,
     );
 
     // Terminatore finale (Fine / Ritorna ...)
@@ -389,6 +588,7 @@ fn render_flowchart_impl(
 
     let mut actions = Vec::new();
     let mut move_request = None;
+    let mut toggle_collapse = None;
     let pointer = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
     let primary_down = ui.input(|i| i.pointer.primary_down());
     let esc_pressed = ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -400,6 +600,9 @@ fn render_flowchart_impl(
     }
 
     let drag_enabled = drag_state.is_some();
+    let pos_hits_toggle = |pos: Option<Pos2>| {
+        pos.is_some_and(|p| collapse_toggles.iter().any(|t| t.rect.contains(p)))
+    };
 
     // Interazione sui nodi (click, doppio click, menu contestuale e drag-and-drop opzionale)
     let mut hit_node = false;
@@ -410,27 +613,109 @@ fn render_flowchart_impl(
     };
     for dn in &nodes {
         let resp = ui.interact(dn.rect, egui::Id::new(("fg_stmt", dn.id)), node_sense);
-        if resp.hovered() {
+        let on_toggle = pos_hits_toggle(resp.interact_pointer_pos().or(pointer));
+        if resp.hovered() && !on_toggle {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if let Some(ds) = drag_state.as_deref_mut() {
-            if resp.drag_started_by(egui::PointerButton::Primary) {
-                ds.dragging_stmt_id = Some(dn.id);
-                ds.drag_origin = resp.interact_pointer_pos().or(pointer);
-                ds.active = false;
-                ds.hovered_target = None;
+        if !on_toggle {
+            if let Some(ds) = drag_state.as_deref_mut() {
+                if resp.drag_started_by(egui::PointerButton::Primary) {
+                    ds.dragging_stmt_id = Some(dn.id);
+                    ds.drag_origin = resp.interact_pointer_pos().or(pointer);
+                    ds.active = false;
+                    ds.hovered_target = None;
+                }
+            }
+            if resp.double_clicked() {
+                actions.push(CanvasAction::EditStmt(dn.id));
+                hit_node = true;
+            } else if resp.clicked() {
+                actions.push(CanvasAction::SelectStmt(Some(dn.id)));
+                hit_node = true;
+            } else if resp.secondary_clicked() {
+                let p = resp.interact_pointer_pos().unwrap_or(dn.rect.center());
+                actions.push(CanvasAction::ContextStmt(dn.id, p));
+                hit_node = true;
             }
         }
-        if resp.double_clicked() {
-            actions.push(CanvasAction::EditStmt(dn.id));
+    }
+
+    // Interazione sui pulsanti pill di compressione/espansione dei contenitori
+    let mut hovered_toggle = false;
+    for (idx, toggle) in collapse_toggles.iter().enumerate() {
+        let resp = ui.interact(
+            toggle.rect,
+            egui::Id::new(("fg_collapse_toggle", toggle.stmt_id, idx)),
+            egui::Sense::click(),
+        );
+        if resp.clicked() {
+            toggle_collapse = Some(toggle.stmt_id);
             hit_node = true;
-        } else if resp.clicked() {
-            actions.push(CanvasAction::SelectStmt(Some(dn.id)));
-            hit_node = true;
-        } else if resp.secondary_clicked() {
-            let p = resp.interact_pointer_pos().unwrap_or(dn.rect.center());
-            actions.push(CanvasAction::ContextStmt(dn.id, p));
-            hit_node = true;
+        }
+        if resp.hovered() {
+            hovered_toggle = true;
+            painter.rect_stroke(
+                toggle.rect.expand(1.0 * zoom),
+                toggle.rect.height() * 0.45,
+                Stroke::new(1.5 * zoom, palette.selected),
+                egui::StrokeKind::Inside,
+            );
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let tip = if toggle.collapsed {
+            if toggle.hidden_count == 1 {
+                "Espandi blocco (1 blocco nascosto)".to_string()
+            } else {
+                format!("Espandi blocco ({} blocchi nascosti)", toggle.hidden_count)
+            }
+        } else {
+            "Comprimi blocco".to_string()
+        };
+        resp.on_hover_text(tip);
+    }
+
+    // Disegno e tooltip hover dei badge diagnostici (errore rosso / avviso ambra)
+    if let Some(diag_map) = overlays.diagnostics {
+        let badge_r = (8.5 * zoom).clamp(6.0, 14.0);
+        let badge_font = FontId::proportional((11.5 * zoom).clamp(8.5, 19.0));
+        for dn in &nodes {
+            if let Some((is_error, msg)) = diag_map.get(&dn.id) {
+                let badge_center =
+                    Pos2::new(dn.rect.right() - 2.0 * zoom, dn.rect.top() + 2.0 * zoom);
+                let badge_fill = if *is_error {
+                    Color32::from_rgb(220, 38, 38)
+                } else {
+                    Color32::from_rgb(217, 119, 6)
+                };
+                painter.circle_filled(badge_center, badge_r, badge_fill);
+                painter.circle_stroke(
+                    badge_center,
+                    badge_r,
+                    Stroke::new(1.4 * zoom, Color32::WHITE),
+                );
+                painter.text(
+                    badge_center,
+                    Align2::CENTER_CENTER,
+                    "!",
+                    badge_font.clone(),
+                    Color32::WHITE,
+                );
+                let hit_rect = Rect::from_center_size(badge_center, Vec2::splat(badge_r * 2.2));
+                let badge_resp = ui.interact(
+                    hit_rect,
+                    egui::Id::new(("fg_diag_badge", dn.id)),
+                    egui::Sense::hover(),
+                );
+                if badge_resp.hovered() {
+                    painter.circle_stroke(
+                        badge_center,
+                        badge_r + 1.6 * zoom,
+                        Stroke::new(1.5 * zoom, badge_fill),
+                    );
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Help);
+                }
+                badge_resp.on_hover_text(msg);
+            }
         }
     }
 
@@ -535,7 +820,7 @@ fn render_flowchart_impl(
 
     // Hover e click sulle frecce (arancione al passaggio del mouse) quando non si sta trascinando
     let mut hovered_slot: Option<usize> = None;
-    if !is_actively_dragging {
+    if !is_actively_dragging && !hovered_toggle {
         if let Some(pos) = pointer {
             if canvas_rect.contains(pos) {
                 let mut best_dist = 14.0 * zoom.max(0.8);
@@ -593,10 +878,13 @@ fn render_flowchart_impl(
         }
     }
 
-    FlowchartRenderResult {
-        actions,
-        move_request,
-        content_size: Vec2::new(content_w, content_h),
+    FlowchartRenderResultEx {
+        base: FlowchartRenderResult {
+            actions,
+            move_request,
+            content_size: Vec2::new(content_w, content_h),
+        },
+        toggle_collapse,
     }
 }
 
@@ -854,6 +1142,122 @@ pub fn apply_block_move(func: &mut Function, req: &BlockMoveRequest) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_collapse_toggle_pill(
+    painter: &egui::Painter,
+    stmt_id: usize,
+    block_rect: Rect,
+    collapsed: bool,
+    hidden_count: usize,
+    fill: Color32,
+    border_col: Color32,
+    cfg: &LayoutConfig,
+    palette: &Palette,
+    toggles: &mut Vec<CollapseToggle>,
+) {
+    let pill_label = if collapsed {
+        format!("+ {hidden_count}")
+    } else {
+        "-".to_string()
+    };
+    let pill_font = FontId::proportional((10.5 * cfg.zoom).clamp(8.0, 20.0));
+    let pill_h = (16.0 * cfg.zoom).clamp(12.0, 28.0);
+    let pill_w = if collapsed {
+        ((pill_label.chars().count() as f32) * 6.5 * cfg.zoom + 10.0 * cfg.zoom)
+            .max(28.0 * cfg.zoom)
+    } else {
+        (18.0 * cfg.zoom).max(14.0)
+    };
+    let center = Pos2::new(
+        block_rect.left() + pill_w * 0.5 + 2.0 * cfg.zoom,
+        block_rect.top() + pill_h * 0.5 - 2.0 * cfg.zoom,
+    );
+    let pill_rect = Rect::from_center_size(center, Vec2::new(pill_w, pill_h));
+    let rounding = pill_h * 0.45;
+    let pill_fill = if collapsed {
+        mix_color(fill, palette.selected, 0.28)
+    } else {
+        mix_color(palette.page, fill, 0.30)
+    };
+    let pill_border = if collapsed {
+        palette.selected
+    } else {
+        border_col
+    };
+    painter.rect_filled(pill_rect, rounding, pill_fill);
+    painter.rect_stroke(
+        pill_rect,
+        rounding,
+        Stroke::new(1.1 * cfg.zoom, pill_border),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        pill_rect.center(),
+        Align2::CENTER_CENTER,
+        &pill_label,
+        pill_font,
+        palette.page_text,
+    );
+    toggles.push(CollapseToggle {
+        stmt_id,
+        rect: pill_rect,
+        collapsed,
+        hidden_count,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_collapsed_stub(
+    painter: &egui::Painter,
+    stmt_id: usize,
+    spine_x: f32,
+    block_bottom_y: f32,
+    hidden_count: usize,
+    fill: Color32,
+    border_col: Color32,
+    cfg: &LayoutConfig,
+    palette: &Palette,
+    toggles: &mut Vec<CollapseToggle>,
+) -> f32 {
+    let gap = COLLAPSED_STUB_GAP * cfg.zoom;
+    let stub_h = COLLAPSED_STUB_H * cfg.zoom;
+    let stub_w = collapsed_stub_width(hidden_count, cfg);
+    let stub_top = block_bottom_y + gap;
+    painter.line_segment(
+        [
+            Pos2::new(spine_x, block_bottom_y),
+            Pos2::new(spine_x, stub_top),
+        ],
+        Stroke::new(1.6 * cfg.zoom, palette.line),
+    );
+    let stub_rect = Rect::from_center_size(
+        Pos2::new(spine_x, stub_top + stub_h * 0.5),
+        Vec2::new(stub_w, stub_h),
+    );
+    let rounding = stub_h * 0.45;
+    painter.rect_filled(stub_rect, rounding, mix_color(palette.page, fill, 0.22));
+    painter.rect_stroke(
+        stub_rect,
+        rounding,
+        Stroke::new(1.2 * cfg.zoom, with_opacity(border_col, 0.85)),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        stub_rect.center(),
+        Align2::CENTER_CENTER,
+        collapsed_stub_label(hidden_count),
+        cfg.small_font(),
+        palette.page_text,
+    );
+    toggles.push(CollapseToggle {
+        stmt_id,
+        rect: stub_rect,
+        collapsed: true,
+        hidden_count,
+    });
+    stub_rect.bottom()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_list(
     painter: &egui::Painter,
     stmts: &[Statement],
@@ -865,8 +1269,10 @@ fn draw_list(
     selected_id: Option<usize>,
     executing_id: Option<usize>,
     error_id: Option<usize>,
+    collapsed_blocks: Option<&HashSet<usize>>,
     slots: &mut Vec<ArrowSlot>,
     nodes: &mut Vec<DrawnNode>,
+    collapse_toggles: &mut Vec<CollapseToggle>,
 ) -> f32 {
     if stmts.is_empty() {
         let p1 = Pos2::new(spine_x, top_y);
@@ -905,8 +1311,10 @@ fn draw_list(
             selected_id,
             executing_id,
             error_id,
+            collapsed_blocks,
             slots,
             nodes,
+            collapse_toggles,
         );
     }
 
@@ -948,8 +1356,10 @@ fn draw_stmt(
     selected_id: Option<usize>,
     executing_id: Option<usize>,
     error_id: Option<usize>,
+    collapsed_blocks: Option<&HashSet<usize>>,
     slots: &mut Vec<ArrowSlot>,
     nodes: &mut Vec<DrawnNode>,
+    collapse_toggles: &mut Vec<CollapseToggle>,
 ) -> f32 {
     let label = clean_single_line(&stmt.display_text());
     let w = cfg.text_width(&label);
@@ -1152,8 +1562,39 @@ fn draw_stmt(
                 rect: d_rect,
             });
 
-            let fm = measure_list(false_branch, cfg);
-            let tm = measure_list(true_branch, cfg);
+            let hidden_count = count_children(stmt);
+            let is_collapsed = is_stmt_collapsed(stmt, collapsed_blocks);
+            if collapsed_blocks.is_some() && hidden_count > 0 {
+                draw_collapse_toggle_pill(
+                    painter,
+                    stmt.id,
+                    d_rect,
+                    is_collapsed,
+                    hidden_count,
+                    fill,
+                    border_col,
+                    cfg,
+                    palette,
+                    collapse_toggles,
+                );
+            }
+            if is_collapsed {
+                return draw_collapsed_stub(
+                    painter,
+                    stmt.id,
+                    spine_x,
+                    top_y + dh,
+                    hidden_count,
+                    fill,
+                    border_col,
+                    cfg,
+                    palette,
+                    collapse_toggles,
+                );
+            }
+
+            let fm = measure_list_with_collapsed(false_branch, cfg, collapsed_blocks);
+            let tm = measure_list_with_collapsed(true_branch, cfg, collapsed_blocks);
             let min_off = dw + cfg.branch_gap + 28.0 * cfg.zoom;
             let fx = spine_x - (dw + cfg.branch_gap + fm.right).max(min_off);
             let tx = spine_x + (dw + cfg.branch_gap + tm.left).max(min_off);
@@ -1204,8 +1645,10 @@ fn draw_stmt(
                 selected_id,
                 executing_id,
                 error_id,
+                collapsed_blocks,
                 slots,
                 nodes,
+                collapse_toggles,
             );
             let t_end = draw_list(
                 painter,
@@ -1218,8 +1661,10 @@ fn draw_stmt(
                 selected_id,
                 executing_id,
                 error_id,
+                collapsed_blocks,
                 slots,
                 nodes,
+                collapse_toggles,
             );
 
             let join_y = f_end.max(t_end) + 18.0 * cfg.zoom;
@@ -1278,7 +1723,38 @@ fn draw_stmt(
                 rect: h_rect,
             });
 
-            let bm = measure_list(body, cfg);
+            let hidden_count = count_children(stmt);
+            let is_collapsed = is_stmt_collapsed(stmt, collapsed_blocks);
+            if collapsed_blocks.is_some() && hidden_count > 0 {
+                draw_collapse_toggle_pill(
+                    painter,
+                    stmt.id,
+                    h_rect,
+                    is_collapsed,
+                    hidden_count,
+                    fill,
+                    border_col,
+                    cfg,
+                    palette,
+                    collapse_toggles,
+                );
+            }
+            if is_collapsed {
+                return draw_collapsed_stub(
+                    painter,
+                    stmt.id,
+                    spine_x,
+                    top_y + hh,
+                    hidden_count,
+                    fill,
+                    border_col,
+                    cfg,
+                    palette,
+                    collapse_toggles,
+                );
+            }
+
+            let bm = measure_list_with_collapsed(body, cfg, collapsed_blocks);
             let body_x = spine_x + (hw + cfg.branch_gap + bm.left).max(hw + 52.0 * cfg.zoom);
             let body_start_y = top_y + hh + 12.0 * cfg.zoom;
             let line_stroke = Stroke::new(1.6 * cfg.zoom, palette.line);
@@ -1314,8 +1790,10 @@ fn draw_stmt(
                 selected_id,
                 executing_id,
                 error_id,
+                collapsed_blocks,
                 slots,
                 nodes,
+                collapse_toggles,
             );
 
             // Freccia di ritorno in su verso la base destra dell'esagono
@@ -1363,6 +1841,45 @@ fn draw_stmt(
         StmtKind::Do { body, .. } => {
             let hw = (w * 0.56).max(72.0 * cfg.zoom);
             let hh = cfg.node_h;
+            let hidden_count = count_children(stmt);
+            let is_collapsed = is_stmt_collapsed(stmt, collapsed_blocks);
+            if is_collapsed {
+                let center = Pos2::new(spine_x, top_y + hh * 0.5);
+                draw_hexagon(painter, center, hw, hh, fill, stroke, style);
+                painter.text(center, Align2::CENTER_CENTER, &label, cfg.font(), text_col);
+                let h_rect = Rect::from_center_size(center, Vec2::new(hw * 2.0, hh));
+                nodes.push(DrawnNode {
+                    id: stmt.id,
+                    rect: h_rect,
+                });
+                if collapsed_blocks.is_some() && hidden_count > 0 {
+                    draw_collapse_toggle_pill(
+                        painter,
+                        stmt.id,
+                        h_rect,
+                        true,
+                        hidden_count,
+                        fill,
+                        border_col,
+                        cfg,
+                        palette,
+                        collapse_toggles,
+                    );
+                }
+                return draw_collapsed_stub(
+                    painter,
+                    stmt.id,
+                    spine_x,
+                    top_y + hh,
+                    hidden_count,
+                    fill,
+                    border_col,
+                    cfg,
+                    palette,
+                    collapse_toggles,
+                );
+            }
+
             let line_stroke = Stroke::new(1.6 * cfg.zoom, palette.line);
 
             // Giunzione circolare superiore
@@ -1374,7 +1891,7 @@ fn draw_stmt(
                 Stroke::new(1.4 * cfg.zoom, palette.loop_border),
             );
 
-            let bm = measure_list(body, cfg);
+            let bm = measure_list_with_collapsed(body, cfg, collapsed_blocks);
             let body_x = spine_x + (hw + cfg.branch_gap + bm.left).max(hw + 52.0 * cfg.zoom);
             let body_start_y = j_center.y + cfg.junction_r + 12.0 * cfg.zoom;
 
@@ -1405,8 +1922,10 @@ fn draw_stmt(
                 selected_id,
                 executing_id,
                 error_id,
+                collapsed_blocks,
                 slots,
                 nodes,
+                collapse_toggles,
             );
 
             let hex_center = Pos2::new(spine_x, body_end + 16.0 * cfg.zoom + hh * 0.5);
@@ -1442,6 +1961,20 @@ fn draw_stmt(
                 id: stmt.id,
                 rect: h_rect,
             });
+            if collapsed_blocks.is_some() && hidden_count > 0 {
+                draw_collapse_toggle_pill(
+                    painter,
+                    stmt.id,
+                    h_rect,
+                    false,
+                    hidden_count,
+                    fill,
+                    border_col,
+                    cfg,
+                    palette,
+                    collapse_toggles,
+                );
+            }
 
             // Freccia Vero che torna su dalla sinistra dell'esagono alla giunzione
             let back_x = spine_x - hw - 18.0 * cfg.zoom;
@@ -3023,5 +3556,284 @@ mod tests {
         } else {
             panic!("expected If statement at index 0");
         }
+    }
+
+    fn make_assign(id: usize, var: &str, expr: &str) -> Statement {
+        Statement::new(
+            id,
+            StmtKind::Assign {
+                variable: var.into(),
+                expression: expr.into(),
+            },
+        )
+    }
+
+    #[test]
+    fn compute_zoom_to_fit_clamps_small_and_large_and_increases_when_collapsed() {
+        let empty_collapsed = HashSet::new();
+
+        // Small flowchart in large viewport clamps at 2.0
+        let tiny_func = Function::main_empty();
+        let zoom_tiny = compute_zoom_to_fit(&tiny_func, Vec2::new(1400.0, 900.0), &empty_collapsed);
+        assert!(
+            (zoom_tiny - 2.0).abs() < 1e-4,
+            "expected small flowchart zoom clamped to 2.0, got {zoom_tiny}"
+        );
+
+        // Huge flowchart in modest viewport clamps at 0.5
+        let mut huge_func = Function::main_empty();
+        huge_func.body = (1..=35).map(|i| make_assign(i, "x", "x + 1")).collect();
+        let zoom_huge = compute_zoom_to_fit(&huge_func, Vec2::new(800.0, 500.0), &empty_collapsed);
+        assert!(
+            (zoom_huge - 0.5).abs() < 1e-4,
+            "expected huge flowchart zoom clamped to 0.5, got {zoom_huge}"
+        );
+
+        // Degenerate viewport safely returns a valid zoom in [0.5, 2.0]
+        let zoom_zero = compute_zoom_to_fit(&tiny_func, Vec2::ZERO, &empty_collapsed);
+        assert!((0.5..=2.0).contains(&zoom_zero));
+        let zoom_neg = compute_zoom_to_fit(&tiny_func, Vec2::new(-50.0, 400.0), &empty_collapsed);
+        assert!((0.5..=2.0).contains(&zoom_neg));
+
+        // Large nested subtree: collapsing increases zoom-to-fit
+        let mut func = Function::main_empty();
+        let if_stmt = Statement::new(
+            10,
+            StmtKind::If {
+                condition: "x > 0".into(),
+                true_branch: (11..=16).map(|i| make_assign(i, "a", "a + 1")).collect(),
+                false_branch: (21..=26).map(|i| make_assign(i, "b", "b + 1")).collect(),
+            },
+        );
+        let while_stmt = Statement::new(
+            30,
+            StmtKind::While {
+                condition: "i < 10".into(),
+                body: (31..=35).map(|i| make_assign(i, "i", "i + 1")).collect(),
+            },
+        );
+        func.body = vec![if_stmt, while_stmt];
+
+        let viewport = Vec2::new(900.0, 800.0);
+        let zoom_expanded = compute_zoom_to_fit(&func, viewport, &empty_collapsed);
+        assert!((0.5..=2.0).contains(&zoom_expanded));
+
+        // At zoom_expanded (if above lower clamp), laid-out size fits cleanly inside viewport
+        if zoom_expanded > 0.5 {
+            let fitted =
+                flowchart_content_size_with_collapsed(&func, zoom_expanded, &empty_collapsed);
+            assert!(fitted.x <= viewport.x + 1e-3);
+            assert!(fitted.y <= viewport.y + 1e-3);
+        }
+
+        let mut collapsed = HashSet::new();
+        collapsed.insert(10);
+        collapsed.insert(30);
+        let zoom_collapsed = compute_zoom_to_fit(&func, viewport, &collapsed);
+        assert!((0.5..=2.0).contains(&zoom_collapsed));
+        assert!(
+            zoom_collapsed > zoom_expanded,
+            "collapsing large subtrees must increase zoom ({zoom_collapsed} <= {zoom_expanded})"
+        );
+    }
+
+    #[test]
+    fn collapsed_layout_height_is_strictly_smaller_for_if_while_for_and_do() {
+        use crate::model::ForDirection;
+
+        let empty = HashSet::new();
+
+        // 1. If container
+        let mut func_if = Function::main_empty();
+        func_if.body = vec![Statement::new(
+            1,
+            StmtKind::If {
+                condition: "n > 0".into(),
+                true_branch: vec![make_assign(2, "x", "1"), make_assign(3, "y", "2")],
+                false_branch: vec![make_assign(4, "x", "0")],
+            },
+        )];
+        let if_expanded = flowchart_content_size_with_collapsed(&func_if, 1.0, &empty);
+        let if_collapsed =
+            flowchart_content_size_with_collapsed(&func_if, 1.0, &HashSet::from([1]));
+        assert!(
+            if_collapsed.y < if_expanded.y,
+            "If collapsed height {} must be < expanded {}",
+            if_collapsed.y,
+            if_expanded.y
+        );
+        assert!(if_collapsed.x <= if_expanded.x);
+
+        // 2. While container
+        let mut func_while = Function::main_empty();
+        func_while.body = vec![Statement::new(
+            10,
+            StmtKind::While {
+                condition: "i < n".into(),
+                body: vec![make_assign(11, "s", "s + i"), make_assign(12, "i", "i + 1")],
+            },
+        )];
+        let while_expanded = flowchart_content_size_with_collapsed(&func_while, 1.0, &empty);
+        let while_collapsed =
+            flowchart_content_size_with_collapsed(&func_while, 1.0, &HashSet::from([10]));
+        assert!(
+            while_collapsed.y < while_expanded.y,
+            "While collapsed height {} must be < expanded {}",
+            while_collapsed.y,
+            while_expanded.y
+        );
+
+        // 3. For container
+        let mut func_for = Function::main_empty();
+        func_for.body = vec![Statement::new(
+            20,
+            StmtKind::For {
+                variable: "i".into(),
+                start: "0".into(),
+                end: "10".into(),
+                direction: ForDirection::Increasing,
+                step: "1".into(),
+                body: vec![make_assign(21, "sum", "sum + i")],
+            },
+        )];
+        let for_expanded = flowchart_content_size_with_collapsed(&func_for, 1.0, &empty);
+        let for_collapsed =
+            flowchart_content_size_with_collapsed(&func_for, 1.0, &HashSet::from([20]));
+        assert!(
+            for_collapsed.y < for_expanded.y,
+            "For collapsed height {} must be < expanded {}",
+            for_collapsed.y,
+            for_expanded.y
+        );
+
+        // 4. Do container
+        let mut func_do = Function::main_empty();
+        func_do.body = vec![Statement::new(
+            30,
+            StmtKind::Do {
+                condition: "k > 0".into(),
+                body: vec![make_assign(31, "k", "k - 1")],
+            },
+        )];
+        let do_expanded = flowchart_content_size_with_collapsed(&func_do, 1.0, &empty);
+        let do_collapsed =
+            flowchart_content_size_with_collapsed(&func_do, 1.0, &HashSet::from([30]));
+        assert!(
+            do_collapsed.y < do_expanded.y,
+            "Do collapsed height {} must be < expanded {}",
+            do_collapsed.y,
+            do_expanded.y
+        );
+
+        // 5. Recursive hidden child count & empty container guard
+        let nested = Statement::new(
+            40,
+            StmtKind::If {
+                condition: "a".into(),
+                true_branch: vec![Statement::new(
+                    41,
+                    StmtKind::While {
+                        condition: "b".into(),
+                        body: vec![make_assign(42, "x", "1"), make_assign(43, "y", "2")],
+                    },
+                )],
+                false_branch: vec![make_assign(44, "z", "3")],
+            },
+        );
+        assert_eq!(count_children(&nested), 4);
+
+        let empty_if = Statement::new(
+            50,
+            StmtKind::If {
+                condition: "empty".into(),
+                true_branch: Vec::new(),
+                false_branch: Vec::new(),
+            },
+        );
+        assert_eq!(count_children(&empty_if), 0);
+        assert!(!is_stmt_collapsed(&empty_if, Some(&HashSet::from([50]))));
+    }
+
+    #[test]
+    fn render_flowchart_with_overlays_handles_collapsed_and_diagnostics() {
+        let mut func = Function::main_empty();
+        func.body = vec![
+            Statement::new(
+                1,
+                StmtKind::If {
+                    condition: "x > 0".into(),
+                    true_branch: vec![make_assign(2, "a", "1"), make_assign(3, "b", "2")],
+                    false_branch: vec![make_assign(4, "c", "3")],
+                },
+            ),
+            make_assign(5, "done", "1"),
+        ];
+
+        let palette = Palette::classic();
+        let mut diag = HashMap::new();
+        diag.insert(1, (false, "Condizione sempre vera".to_string()));
+        diag.insert(5, (true, "Variabile non dichiarata".to_string()));
+
+        let ctx = egui::Context::default();
+        let mut expanded_h = 0.0_f32;
+        let mut collapsed_h = 0.0_f32;
+
+        let raw_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 100.0))),
+            ..Default::default()
+        };
+
+        let _ = ctx.run(raw_input.clone(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut ds = CanvasDragState::default();
+                let empty = HashSet::new();
+                let overlays = CanvasOverlayOptions {
+                    collapsed_blocks: Some(&empty),
+                    diagnostics: Some(&diag),
+                };
+                let res = render_flowchart_with_overlays(
+                    ui,
+                    &func,
+                    &palette,
+                    1.0,
+                    Some(1),
+                    None,
+                    None,
+                    &mut ds,
+                    &overlays,
+                );
+                expanded_h = res.base.content_size.y;
+                assert!(res.toggle_collapse.is_none());
+            });
+        });
+
+        let _ = ctx.run(raw_input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut ds = CanvasDragState::default();
+                let collapsed = HashSet::from([1]);
+                let overlays = CanvasOverlayOptions {
+                    collapsed_blocks: Some(&collapsed),
+                    diagnostics: Some(&diag),
+                };
+                let res = render_flowchart_with_overlays(
+                    ui,
+                    &func,
+                    &palette,
+                    1.0,
+                    Some(1),
+                    None,
+                    None,
+                    &mut ds,
+                    &overlays,
+                );
+                collapsed_h = res.base.content_size.y;
+                assert!(res.toggle_collapse.is_none());
+            });
+        });
+
+        assert!(
+            collapsed_h < expanded_h,
+            "rendered collapsed content height {collapsed_h} must be < expanded {expanded_h}"
+        );
     }
 }
