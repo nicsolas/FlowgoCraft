@@ -77,18 +77,18 @@ Locks code generation, C++ import, built-in examples, AI/MCP server, and network
 
 Download the package for your operating system from the **[GitHub Releases](https://github.com/nicsolas/FlowgoCraft/releases/latest)** page:
 
-### Windows (`x86_64`)
-1. Download **`flowgocraft-windows-x86_64.zip`** and extract it.
+### Windows (`x86_64` and `ARM64`)
+1. Download **`flowgocraft-windows-x86_64.zip`** (Intel/AMD 64-bit) or **`flowgocraft-windows-aarch64.zip`** (Windows on ARM / Snapdragon) and extract it.
 2. **Full installation** *(no administrator privileges required)*: double-click `install.bat` (creates Desktop/Start Menu shortcuts and associates `.fprg` files).
 3. **Portable mode** *(ideal for USB drives or locked-down PCs)*: double-click `flowgocraft.exe`.
 
-### macOS (`Apple Silicon M1–M4` and `Intel`)
+### macOS (`Apple Silicon ARM64` and `Intel x86_64`)
 1. Download **`flowgocraft-macos-aarch64.tar.gz`** (Apple M1/M2/M3/M4 Macs) or **`flowgocraft-macos-x86_64.tar.gz`** (Intel Macs) and extract it.
 2. **Install to `~/Applications`** *(without `sudo`)*: open Terminal in the extracted folder and run `./install.sh`.
 3. **Portable mode**: `./flowgocraft`.
 
-### Linux (`x86_64`)
-1. Download **`flowgocraft-linux-x86_64.tar.gz`** and extract it.
+### Linux (`x86_64` and `ARM64`)
+1. Download **`flowgocraft-linux-x86_64.tar.gz`** (Intel/AMD 64-bit) or **`flowgocraft-linux-aarch64.tar.gz`** (ARM64: Raspberry Pi, ARM laptops, Chromebooks) and extract it.
 2. **Full installation** *(icon + app menu + Desktop + `.fprg` file association)*: `./install.sh`.
 3. **Portable mode**: `./flowgocraft`.
 

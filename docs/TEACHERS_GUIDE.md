@@ -21,9 +21,9 @@ FlowgoCraft ships as a **single native executable** with no external runtime dep
 
 Download packages from **[GitHub Releases](https://github.com/nicsolas/FlowgoCraft/releases/latest)**:
 
-- **Windows (`x86_64`)**: Extract `flowgocraft-windows-x86_64.zip` and double-click `install.bat` (installs into `%LOCALAPPDATA%\FlowgoCraft` with Desktop/Start Menu shortcuts and `.fprg` file association — no UAC/admin rights needed), or run `flowgocraft.exe` directly in **portable mode** from a USB stick or shared network folder.
+- **Windows (`x86_64` & `aarch64`)**: Extract `flowgocraft-windows-x86_64.zip` (Intel/AMD) or `flowgocraft-windows-aarch64.zip` (Windows on ARM) and double-click `install.bat` (installs into `%LOCALAPPDATA%\FlowgoCraft` with Desktop/Start Menu shortcuts and `.fprg` file association — no UAC/admin rights needed), or run `flowgocraft.exe` directly in **portable mode** from a USB stick or shared network folder.
 - **macOS (`aarch64` & `x86_64`)**: Extract the Apple Silicon or Intel `.tar.gz` archive and run `./install.sh` (creates `~/Applications/FlowgoCraft.app` without `sudo`), or launch `./flowgocraft` portably.
-- **Linux (`x86_64`)**: Extract `flowgocraft-linux-x86_64.tar.gz` and run `./install.sh` (installs into `~/.local/bin` with desktop launcher and `.fprg` MIME association), or run `./flowgocraft` directly.
+- **Linux (`x86_64` & `aarch64`)**: Extract `flowgocraft-linux-x86_64.tar.gz` (Intel/AMD) or `flowgocraft-linux-aarch64.tar.gz` (ARM64 / Raspberry Pi) and run `./install.sh` (installs into `~/.local/bin` with desktop launcher and `.fprg` MIME association), or run `./flowgocraft` directly.
 
 ---
 

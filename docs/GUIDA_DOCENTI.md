@@ -16,9 +16,9 @@ Questa guida spiega come adottare **FlowgoCraft** in un laboratorio scolastico (
 
 FlowgoCraft è un **singolo eseguibile nativo** senza dipendenze esterne (non richiede .NET Framework, Java o runtime aggiuntivi).
 
-- **Windows**: estrai `flowgocraft-windows-x86_64.zip` e avvia `install.bat` (installa in `%LOCALAPPDATA%\FlowgoCraft` senza richiedere UAC/admin) oppure distribuisci direttamente `flowgocraft.exe` in modalità portable su una cartella di rete.
-- **Linux**: estrai `flowgocraft-linux-x86_64.tar.gz` ed esegui `./install.sh` (installa in `~/.local/bin` con icona e associazione `.fprg`).
-- **macOS**: estrai l'archivio per Apple Silicon (`aarch64`) o Intel (`x86_64`) ed esegui `./install.sh` (crea `~/Applications/FlowgoCraft.app` senza `sudo`).
+- **Windows (`x86_64` e `aarch64`)**: estrai `flowgocraft-windows-x86_64.zip` (Intel/AMD) o `flowgocraft-windows-aarch64.zip` (Windows su ARM) e avvia `install.bat` (installa in `%LOCALAPPDATA%\FlowgoCraft` senza richiedere UAC/admin) oppure distribuisci direttamente `flowgocraft.exe` in modalità portable su una cartella di rete.
+- **Linux (`x86_64` e `aarch64`)**: estrai `flowgocraft-linux-x86_64.tar.gz` (Intel/AMD) o `flowgocraft-linux-aarch64.tar.gz` (ARM64 / Raspberry Pi) ed esegui `./install.sh` (installa in `~/.local/bin` con icona e associazione `.fprg`).
+- **macOS (`aarch64` e `x86_64`)**: estrai l'archivio per Apple Silicon (`aarch64`) o Intel (`x86_64`) ed esegui `./install.sh` (crea `~/Applications/FlowgoCraft.app` senza `sudo`).
 
 ---
 

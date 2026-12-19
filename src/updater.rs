@@ -48,32 +48,34 @@ pub fn is_newer_version(remote: &str, local: &str) -> bool {
     parse_semver(remote) > parse_semver(local)
 }
 
-fn expected_asset_dir() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "flowgocraft-windows-x86_64"
-    } else if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") {
-            "flowgocraft-macos-aarch64"
-        } else {
-            "flowgocraft-macos-x86_64"
-        }
-    } else {
-        "flowgocraft-linux-x86_64"
+fn asset_dir_for(os: &str, arch: &str) -> &'static str {
+    match (os, arch) {
+        ("windows", "aarch64") => "flowgocraft-windows-aarch64",
+        ("windows", _) => "flowgocraft-windows-x86_64",
+        ("macos", "aarch64") => "flowgocraft-macos-aarch64",
+        ("macos", _) => "flowgocraft-macos-x86_64",
+        (_, "aarch64") => "flowgocraft-linux-aarch64",
+        _ => "flowgocraft-linux-x86_64",
     }
 }
 
-fn expected_asset_name() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "flowgocraft-windows-x86_64.zip"
-    } else if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") {
-            "flowgocraft-macos-aarch64.tar.gz"
-        } else {
-            "flowgocraft-macos-x86_64.tar.gz"
-        }
-    } else {
-        "flowgocraft-linux-x86_64.tar.gz"
+fn asset_name_for(os: &str, arch: &str) -> &'static str {
+    match (os, arch) {
+        ("windows", "aarch64") => "flowgocraft-windows-aarch64.zip",
+        ("windows", _) => "flowgocraft-windows-x86_64.zip",
+        ("macos", "aarch64") => "flowgocraft-macos-aarch64.tar.gz",
+        ("macos", _) => "flowgocraft-macos-x86_64.tar.gz",
+        (_, "aarch64") => "flowgocraft-linux-aarch64.tar.gz",
+        _ => "flowgocraft-linux-x86_64.tar.gz",
     }
+}
+
+fn expected_asset_dir() -> &'static str {
+    asset_dir_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn expected_asset_name() -> &'static str {
+    asset_name_for(std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// Interroga GitHub Releases per verificare se esiste una versione più recente.
@@ -272,5 +274,41 @@ mod tests {
         assert!(is_newer_version("v1.0.0", "0.9.9"));
         assert!(!is_newer_version("v0.2.0", "0.2.0"));
         assert!(!is_newer_version("v0.1.9", "0.2.0"));
+    }
+
+    #[test]
+    fn resolves_assets_for_x86_64_and_arm64() {
+        assert_eq!(
+            asset_name_for("windows", "x86_64"),
+            "flowgocraft-windows-x86_64.zip"
+        );
+        assert_eq!(
+            asset_name_for("windows", "aarch64"),
+            "flowgocraft-windows-aarch64.zip"
+        );
+        assert_eq!(
+            asset_name_for("macos", "x86_64"),
+            "flowgocraft-macos-x86_64.tar.gz"
+        );
+        assert_eq!(
+            asset_name_for("macos", "aarch64"),
+            "flowgocraft-macos-aarch64.tar.gz"
+        );
+        assert_eq!(
+            asset_name_for("linux", "x86_64"),
+            "flowgocraft-linux-x86_64.tar.gz"
+        );
+        assert_eq!(
+            asset_name_for("linux", "aarch64"),
+            "flowgocraft-linux-aarch64.tar.gz"
+        );
+        assert_eq!(
+            asset_dir_for("linux", "aarch64"),
+            "flowgocraft-linux-aarch64"
+        );
+        assert_eq!(
+            asset_dir_for("windows", "aarch64"),
+            "flowgocraft-windows-aarch64"
+        );
     }
 }

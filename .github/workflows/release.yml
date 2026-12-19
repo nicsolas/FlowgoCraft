@@ -11,8 +11,16 @@ permissions:
 
 jobs:
   build-linux:
-    name: Build Linux (x86_64)
-    runs-on: ubuntu-24.04
+    name: Build Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -27,22 +35,31 @@ jobs:
         run: cargo build --release
       - name: Package Linux archive
         run: |
-          mkdir -p dist/flowgocraft-linux-x86_64
-          cp target/release/flowgocraft dist/flowgocraft-linux-x86_64/flowgocraft
-          cp packaging/install-linux.sh dist/flowgocraft-linux-x86_64/install.sh
-          cp packaging/flowgocraft.desktop dist/flowgocraft-linux-x86_64/flowgocraft.desktop
-          cp packaging/icon.png dist/flowgocraft-linux-x86_64/icon.png
-          cp README.md LICENSE dist/flowgocraft-linux-x86_64/
-          chmod +x dist/flowgocraft-linux-x86_64/flowgocraft dist/flowgocraft-linux-x86_64/install.sh
-          tar -C dist -czf flowgocraft-linux-x86_64.tar.gz flowgocraft-linux-x86_64
+          PKG="flowgocraft-linux-${{ matrix.arch }}"
+          mkdir -p "dist/${PKG}"
+          cp target/release/flowgocraft "dist/${PKG}/flowgocraft"
+          cp packaging/install-linux.sh "dist/${PKG}/install.sh"
+          cp packaging/flowgocraft.desktop "dist/${PKG}/flowgocraft.desktop"
+          cp packaging/icon.png "dist/${PKG}/icon.png"
+          cp README.md LICENSE "dist/${PKG}/"
+          chmod +x "dist/${PKG}/flowgocraft" "dist/${PKG}/install.sh"
+          tar -C dist -czf "${PKG}.tar.gz" "${PKG}"
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-x86_64
-          path: flowgocraft-linux-x86_64.tar.gz
+          name: linux-${{ matrix.arch }}
+          path: flowgocraft-linux-${{ matrix.arch }}.tar.gz
 
   build-windows:
-    name: Build Windows (x86_64)
-    runs-on: windows-latest
+    name: Build Windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x86_64
+          - os: windows-11-arm
+            arch: aarch64
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -54,17 +71,18 @@ jobs:
       - name: Package Windows archive
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist\flowgocraft-windows-x86_64 | Out-Null
-          Copy-Item target\release\flowgocraft.exe dist\flowgocraft-windows-x86_64\flowgocraft.exe
-          Copy-Item packaging\install-windows.bat dist\flowgocraft-windows-x86_64\install.bat
-          Copy-Item packaging\icon.ico dist\flowgocraft-windows-x86_64\icon.ico
-          Copy-Item README.md dist\flowgocraft-windows-x86_64\README.md
-          Copy-Item LICENSE dist\flowgocraft-windows-x86_64\LICENSE
-          Compress-Archive -Path dist\flowgocraft-windows-x86_64\* -DestinationPath flowgocraft-windows-x86_64.zip -Force
+          $pkg = "flowgocraft-windows-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path "dist\$pkg" | Out-Null
+          Copy-Item target\release\flowgocraft.exe "dist\$pkg\flowgocraft.exe"
+          Copy-Item packaging\install-windows.bat "dist\$pkg\install.bat"
+          Copy-Item packaging\icon.ico "dist\$pkg\icon.ico"
+          Copy-Item README.md "dist\$pkg\README.md"
+          Copy-Item LICENSE "dist\$pkg\LICENSE"
+          Compress-Archive -Path "dist\$pkg\*" -DestinationPath "$pkg.zip" -Force
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-x86_64
-          path: flowgocraft-windows-x86_64.zip
+          name: windows-${{ matrix.arch }}
+          path: flowgocraft-windows-${{ matrix.arch }}.zip
 
   build-macos:
     name: Build macOS (Apple Silicon + Intel)
@@ -119,24 +137,26 @@ jobs:
           name: FlowgoCraft ${{ github.ref_name }}
           generate_release_notes: true
           body: |
-            ## Quick Install (Windows, macOS, and Linux)
+            ## Quick Install (Windows, macOS, and Linux — `x86_64` & `ARM64`)
 
-            ### Windows (`x86_64`)
-            1. Download **`flowgocraft-windows-x86_64.zip`** and extract it.
+            ### Windows (`x86_64` and `ARM64`)
+            1. Download **`flowgocraft-windows-x86_64.zip`** (Intel/AMD 64-bit) or **`flowgocraft-windows-aarch64.zip`** (Windows on ARM / Snapdragon) and extract it.
             2. **Full install** (no admin privileges required: icon + Desktop/Start Menu + `.fprg` file association): double-click `install.bat`.
             3. **Portable**: double-click `flowgocraft.exe`.
 
-            ### macOS (Apple Silicon M1–M4 and Intel)
-            1. Download **`flowgocraft-macos-aarch64.tar.gz`** (Apple Silicon) or **`flowgocraft-macos-x86_64.tar.gz`** (Intel) and extract it.
+            ### macOS (`Apple Silicon ARM64` and `Intel x86_64`)
+            1. Download **`flowgocraft-macos-aarch64.tar.gz`** (Apple Silicon M1–M4) or **`flowgocraft-macos-x86_64.tar.gz`** (Intel) and extract it.
             2. **Install to `~/Applications`** (with icon and `.fprg` file association): open Terminal in the extracted folder and run `./install.sh`.
             3. **Portable**: `./flowgocraft`.
 
-            ### Linux (`x86_64`)
-            1. Download **`flowgocraft-linux-x86_64.tar.gz`** and extract it.
+            ### Linux (`x86_64` and `ARM64`)
+            1. Download **`flowgocraft-linux-x86_64.tar.gz`** (Intel/AMD 64-bit) or **`flowgocraft-linux-aarch64.tar.gz`** (ARM64: Raspberry Pi, ARM laptops, Chromebooks) and extract it.
             2. **Full install** (icon + `.desktop` app menu/Desktop entry + `.fprg` file association): `./install.sh`.
             3. **Portable**: `./flowgocraft`.
           files: |
             artifacts/flowgocraft-linux-x86_64.tar.gz
+            artifacts/flowgocraft-linux-aarch64.tar.gz
             artifacts/flowgocraft-windows-x86_64.zip
+            artifacts/flowgocraft-windows-aarch64.zip
             artifacts/flowgocraft-macos-aarch64.tar.gz
             artifacts/flowgocraft-macos-x86_64.tar.gz
