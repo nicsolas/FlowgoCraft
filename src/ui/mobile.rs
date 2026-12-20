@@ -2,10 +2,10 @@ use crate::analyzer::DiagSeverity;
 use crate::canvas::{
     apply_block_move, render_flowchart_with_overlays, CanvasAction, CanvasOverlayOptions,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use crate::model::Program;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::settings::mobile_projects_dir;
-use crate::settings::AppSettings;
+use crate::settings::{mobile_projects_dir, AppSettings};
 use crate::ui::i18n::Lang;
 use crate::ui::{ContextMenu, FlowApp, InsertPopup};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Id, RichText, Stroke, TextStyle, Vec2};

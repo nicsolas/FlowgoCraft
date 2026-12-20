@@ -26,14 +26,14 @@ use crate::settings::{AppSettings, CustomPaletteColors, UiLang};
 use crate::share::build_share_url;
 use crate::theme::{load_all_palettes, BlockStyleKind, Palette};
 use crate::ui::i18n::Lang;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::mobile::MobileFileModal;
 use crate::ui::mobile::{
-    apply_mobile_touch_style, is_mobile_layout, MobileFileModal, MobileTab, MobileToolsSubtab,
-    MobileVarsSubtab,
+    apply_mobile_touch_style, is_mobile_layout, MobileTab, MobileToolsSubtab, MobileVarsSubtab,
 };
 use crate::ui::theme_ui::ThemeBrightnessFilter;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use crate::updater::{self, ReleaseInfo};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use crate::CURRENT_VERSION;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use std::collections::{BTreeMap, HashMap, HashSet};

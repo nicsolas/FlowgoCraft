@@ -1,8 +1,7 @@
 use crate::cpp_import::import_cpp;
-use crate::grader::{
-    export_weighted_class_html_report, run_test_suite, TestCase, TestCaseOptions, TestSuite,
-    WeightedStudentGradeRow,
-};
+#[cfg(not(target_os = "android"))]
+use crate::grader::{export_weighted_class_html_report, WeightedStudentGradeRow};
+use crate::grader::{run_test_suite, TestCase, TestCaseOptions, TestSuite};
 #[cfg(target_arch = "wasm32")]
 use crate::model::decode_text_lossy;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]

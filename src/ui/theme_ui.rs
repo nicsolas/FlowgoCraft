@@ -59,6 +59,7 @@ pub(crate) fn filter_palettes<'a>(
 
 impl FlowApp {
     pub(super) fn import_schemes_dialog(&mut self, ctx: &egui::Context) {
+        let _ = ctx;
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let lang = self.lang;
