@@ -51,9 +51,46 @@ impl UiLang {
     }
 }
 
-/// Cartella di configurazione utente (`~/.config/flowgocraft` su Linux, `%APPDATA%\FlowgoCraft` su Windows).
+#[cfg(target_os = "android")]
+static ANDROID_INTERNAL_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_EXTERNAL_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn init_android_paths(internal: Option<PathBuf>, external: Option<PathBuf>) {
+    if let Some(p) = internal {
+        let _ = ANDROID_INTERNAL_DIR.set(p);
+    }
+    if let Some(p) = external {
+        let _ = ANDROID_EXTERNAL_DIR.set(p);
+    }
+}
+
+/// Cartella progetti/esportazioni per l'interfaccia mobile/Android.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub fn mobile_projects_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        if let Some(ext) = ANDROID_EXTERNAL_DIR.get() {
+            return ext.join("projects");
+        }
+        if let Some(int) = ANDROID_INTERNAL_DIR.get() {
+            return int.join("projects");
+        }
+    }
+    config_dir().join("projects")
+}
+
+/// Cartella di configurazione utente (`~/.config/flowgocraft` su Linux, `%APPDATA%\FlowgoCraft` su Windows, storage interno su Android).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn config_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        if let Some(int) = ANDROID_INTERNAL_DIR.get() {
+            return int.join("config");
+        }
+    }
     #[cfg(target_os = "windows")]
     {
         if let Ok(appdata) = std::env::var("APPDATA") {

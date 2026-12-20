@@ -1139,6 +1139,7 @@ dependencies = [
 name = "flowgocraft"
 version = "0.8.1"
 dependencies = [
+ "android-activity",
  "console_error_panic_hook",
  "eframe",
  "image",

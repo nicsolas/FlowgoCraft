@@ -92,6 +92,11 @@ Download the package for your operating system from the **[GitHub Releases](http
 2. **Full installation** *(icon + app menu + Desktop + `.fprg` file association)*: `./install.sh`.
 3. **Portable mode**: `./flowgocraft`.
 
+### Android (`ARM64` Native APK)
+1. Download **`flowgocraft-android-arm64.apk`** on your Android phone or tablet (Android 8.0+).
+2. Tap the downloaded APK to install (enable "Install unknown apps" if prompted).
+3. Features a dedicated touch-first mobile interface (bottom navigation for Flowchart, Console, Variables/Trace, Code, Turtle/Problems, contextual block action bar, and built-in project manager).
+
 ### WebAssembly (Browser / Offline PWA on GitHub Pages)
 Run FlowgoCraft directly in any modern browser or Chromebook without installation (deployed automatically via `.github/workflows/pages.yml` using `trunk`, with full **PWA offline support** via `manifest.webmanifest` + `sw.js`).
 - Supports URL query parameters (`?lang=en`, `?lang=it`, `?exam=1`) and zero-backend **shareable flowchart links** (`#share=...`).

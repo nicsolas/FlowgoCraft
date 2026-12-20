@@ -2,9 +2,9 @@ use crate::theme::{mix_color, parse_schemes_from_zip_bytes, BlockStyle, BlockSty
 use crate::ui::FlowApp;
 use eframe::egui::{self, Color32, Sense, Stroke, Vec2};
 use std::collections::BTreeMap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::fs;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::path::Path;
 
 fn block_base_fill(palette: &Palette, kind: BlockStyleKind) -> Color32 {
@@ -59,7 +59,7 @@ pub(crate) fn filter_palettes<'a>(
 
 impl FlowApp {
     pub(super) fn import_schemes_dialog(&mut self, ctx: &egui::Context) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let lang = self.lang;
             let t = lang.tr();
@@ -297,7 +297,7 @@ impl FlowApp {
         let mut open = true;
         let mut changed = false;
         let mut reset_to_classic = false;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         let mut pick_bg_image = false;
 
         egui::Window::new(t.theme_editor_title)
@@ -356,7 +356,7 @@ impl FlowApp {
                                 ui.end_row();
                             });
 
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
                         {
                             ui.separator();
                             ui.label(egui::RichText::new(t.theme_bg_image_hdr).strong());
@@ -519,7 +519,7 @@ impl FlowApp {
                     });
             });
 
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         if pick_bg_image {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter(t.filter_images, &["png", "jpg", "jpeg", "webp"])

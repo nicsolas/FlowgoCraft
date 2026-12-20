@@ -110,7 +110,7 @@ impl FlowApp {
     }
 
     /// Finestra Variabili autentica a schede colorate + File Virtuali (v3).
-    fn render_variable_watch(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn render_variable_watch(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let t = lang.tr();
         ui.horizontal(|ui| {
@@ -571,7 +571,7 @@ impl FlowApp {
     }
 
     /// Tabella di Traccia automatica passo-passo (Trace Table) con esportazione CSV.
-    fn render_trace_table(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn render_trace_table(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let t = lang.tr();
         let mut do_export_csv = false;
@@ -658,7 +658,7 @@ impl FlowApp {
     }
 
     /// Finestra Codifica Sorgente autentica.
-    fn render_source_code_viewer(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn render_source_code_viewer(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let t = lang.tr();
         let lines = generate_code(&self.program, self.code_lang);
@@ -792,7 +792,7 @@ impl FlowApp {
     }
 
     /// Finestra Grafica Tartaruga vettoriale.
-    fn render_turtle_viewer(&self, ui: &mut egui::Ui) {
+    pub(super) fn render_turtle_viewer(&self, ui: &mut egui::Ui) {
         let t = self.lang.tr();
         ui.horizontal(|ui| {
             ui.label(
@@ -881,7 +881,7 @@ impl FlowApp {
     }
 
     /// Console di esecuzione con fumetti + input inline in basso.
-    fn render_console_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn render_console_panel(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let t = lang.tr();
         ui.horizontal(|ui| {
@@ -1067,7 +1067,7 @@ impl FlowApp {
     }
 
     /// Scheda Problemi (analisi statica live con salto diretto al blocco).
-    fn render_problems_panel(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn render_problems_panel(&mut self, ui: &mut egui::Ui) {
         let lang = self.lang;
         let t = lang.tr();
         let err_cnt = self

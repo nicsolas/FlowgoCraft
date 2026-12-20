@@ -1061,7 +1061,7 @@ impl FlowApp {
         }
 
         // Integrazione AI / Server MCP
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         if self.show_mcp_info && !self.exam_mode {
             let mut open = true;
             let cfg_json = crate::mcp::mcp_client_config_json();
@@ -1101,7 +1101,7 @@ impl FlowApp {
         }
 
         // Sezione Aggiornamenti GitHub Releases
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         if self.show_update_modal {
             let mut open = true;
             let mut check_now = false;

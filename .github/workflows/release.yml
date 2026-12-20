@@ -120,9 +120,29 @@ jobs:
           name: macos-x86_64
           path: flowgocraft-macos-x86_64.tar.gz
 
+  build-android:
+    name: Build Android (ARM64 APK)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Build signed Android ARM64 APK
+        run: ./packaging/build-android-apk.sh flowgocraft-android-arm64.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-arm64
+          path: flowgocraft-android-arm64.apk
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-linux, build-windows, build-macos]
+    needs: [build-linux, build-windows, build-macos, build-android]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
@@ -137,7 +157,12 @@ jobs:
           name: FlowgoCraft ${{ github.ref_name }}
           generate_release_notes: true
           body: |
-            ## Quick Install (Windows, macOS, and Linux — `x86_64` & `ARM64`)
+            ## Quick Install (Windows, macOS, Linux & Android — `x86_64` & `ARM64`)
+
+            ### Android (`ARM64` Native APK)
+            1. Download **`flowgocraft-android-arm64.apk`** on your Android phone or tablet (Android 8.0+).
+            2. Tap the downloaded APK to install (allow "Install unknown apps" if prompted).
+            3. Includes a dedicated touch-first mobile interface (Flowchart, Console, Variables/Trace, Code, Turtle/Problems) and built-in project manager.
 
             ### Windows (`x86_64` and `ARM64`)
             1. Download **`flowgocraft-windows-x86_64.zip`** (Intel/AMD 64-bit) or **`flowgocraft-windows-aarch64.zip`** (Windows on ARM / Snapdragon) and extract it.
@@ -154,6 +179,7 @@ jobs:
             2. **Full install** (icon + `.desktop` app menu/Desktop entry + `.fprg` file association): `./install.sh`.
             3. **Portable**: `./flowgocraft`.
           files: |
+            artifacts/flowgocraft-android-arm64.apk
             artifacts/flowgocraft-linux-x86_64.tar.gz
             artifacts/flowgocraft-linux-aarch64.tar.gz
             artifacts/flowgocraft-windows-x86_64.zip

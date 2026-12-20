@@ -3,6 +3,11 @@ name = "flowgocraft"
 version = "0.8.1"
 edition = "2021"
 
+[lib]
+name = "flowgocraft"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
 [[bin]]
 name = "flowgocraft"
 path = "src/main.rs"
@@ -14,12 +19,18 @@ zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))'.dependencies]
 rfd = { version = "0.15", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.32", features = ["wayland", "x11"] }
 rfd = { version = "0.15", features = ["xdg-portal", "async-std"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "android-native-activity"] }
+android-activity = { version = "0.6", features = ["native-activity"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"

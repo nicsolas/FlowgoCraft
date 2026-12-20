@@ -153,7 +153,7 @@ impl FlowApp {
     pub(super) fn export_svg(&mut self) {
         let func = &self.program.functions[self.current_func];
         let default_name = format!("{}.svg", func.name);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let t = self.lang.tr();
             if let Some(mut path) = rfd::FileDialog::new()
@@ -172,6 +172,17 @@ impl FlowApp {
                     }
                     Err(e) => self.status = self.lang.fmt_export_svg_error(&e.to_string()),
                 }
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let dir = crate::settings::mobile_projects_dir();
+            let _ = fs::create_dir_all(&dir);
+            let path = dir.join(&default_name);
+            let svg = export_function_svg(func, &self.palette, false);
+            match fs::write(&path, svg) {
+                Ok(()) => self.status = self.lang.fmt_exported_svg(&default_name),
+                Err(e) => self.status = self.lang.fmt_export_svg_error(&e.to_string()),
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -200,7 +211,7 @@ impl FlowApp {
         } else {
             format!("{}_scheda.html", func.name)
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let t = self.lang.tr();
             if let Some(mut path) = rfd::FileDialog::new()
@@ -220,6 +231,18 @@ impl FlowApp {
                     }
                     Err(e) => self.status = self.lang.fmt_export_html_error(&e.to_string()),
                 }
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let dir = crate::settings::mobile_projects_dir();
+            let _ = fs::create_dir_all(&dir);
+            let path = dir.join(&default_name);
+            let html =
+                build_html_report(func, &title, &self.palette, self.interp.as_ref(), self.lang);
+            match fs::write(&path, html) {
+                Ok(()) => self.status = self.lang.fmt_exported_html(&default_name),
+                Err(e) => self.status = self.lang.fmt_export_html_error(&e.to_string()),
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -252,7 +275,7 @@ impl FlowApp {
                 self.program.functions[self.current_func].name
             )
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             if let Some(mut path) = rfd::FileDialog::new()
                 .add_filter(t.filter_trace_csv, &["csv"])
@@ -269,6 +292,16 @@ impl FlowApp {
                     }
                     Err(e) => self.status = self.lang.fmt_export_csv_error(&e.to_string()),
                 }
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let dir = crate::settings::mobile_projects_dir();
+            let _ = fs::create_dir_all(&dir);
+            let path = dir.join(&default_name);
+            match fs::write(&path, csv) {
+                Ok(()) => self.status = self.lang.fmt_exported_csv(&default_name),
+                Err(e) => self.status = self.lang.fmt_export_csv_error(&e.to_string()),
             }
         }
         #[cfg(target_arch = "wasm32")]

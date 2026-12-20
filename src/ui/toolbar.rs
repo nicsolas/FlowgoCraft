@@ -114,7 +114,7 @@ impl FlowApp {
                             self.copy_shareable_link(ctx);
                             ui.close();
                         }
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
                         {
                             ui.separator();
                             if ui.button(t.menu_exit).clicked() {
@@ -382,7 +382,7 @@ impl FlowApp {
                             self.show_help = true;
                             ui.close();
                         }
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
                         if !self.exam_mode && ui.button(t.menu_check_updates).clicked() {
                             self.start_update_check(true);
                             ui.close();
@@ -391,7 +391,7 @@ impl FlowApp {
                             self.show_about = true;
                             ui.close();
                         }
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
                         if !self.exam_mode {
                             ui.separator();
                             if ui.button(t.menu_mcp_ai).clicked() {
@@ -402,7 +402,7 @@ impl FlowApp {
                     });
 
                     // Sezione dedicata Aggiornamenti collegata a GitHub (nascosta in Modalità Verifica)
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
                     if !self.exam_mode {
                         let update_btn_text = if let Some(info) = &self.available_update {
                             egui::RichText::new(lang.fmt_update_menu_badge(&info.version))
@@ -681,7 +681,7 @@ impl FlowApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&self.status).small());
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
                     if !self.exam_mode {
                         if let Some(info) = self.available_update.clone() {
                             if ui

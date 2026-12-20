@@ -2,6 +2,7 @@ mod dialogs;
 mod export;
 mod grader_ui;
 pub mod i18n;
+mod mobile;
 mod panels;
 mod theme_ui;
 mod toolbar;
@@ -25,9 +26,14 @@ use crate::settings::{AppSettings, CustomPaletteColors, UiLang};
 use crate::share::build_share_url;
 use crate::theme::{load_all_palettes, BlockStyleKind, Palette};
 use crate::ui::i18n::Lang;
+use crate::ui::mobile::{
+    apply_mobile_touch_style, is_mobile_layout, MobileFileModal, MobileTab, MobileToolsSubtab,
+    MobileVarsSubtab,
+};
 use crate::ui::theme_ui::ThemeBrightnessFilter;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use crate::updater::{self, ReleaseInfo};
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use crate::CURRENT_VERSION;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -36,14 +42,14 @@ use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::path::PathBuf;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const APP_ICON_RGBA: &[u8] = include_bytes!("../../packaging/icon_64.rgba");
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 enum UpdateMsg {
     Checked(Result<Option<ReleaseInfo>, String>),
     Installed(Result<(), String>),
@@ -124,13 +130,13 @@ fn window_title(lang: Lang, exam_mode: bool) -> String {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 #[allow(dead_code)]
 pub fn run(initial_file: Option<PathBuf>, exam_mode: bool) -> eframe::Result<()> {
     run_with_lang(initial_file, exam_mode, None)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 pub fn run_with_lang(
     initial_file: Option<PathBuf>,
     exam_mode: bool,
@@ -163,6 +169,19 @@ pub fn run_with_lang(
                 lang_override,
             )))
         }),
+    )
+}
+
+#[cfg(target_os = "android")]
+pub fn run_android(app: android_activity::AndroidApp) -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        android_app: Some(app),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "FlowgoCraft",
+        options,
+        Box::new(move |cc| Ok(Box::new(FlowApp::new(cc, None, false, None)))),
     )
 }
 
@@ -244,11 +263,21 @@ pub struct FlowApp {
     pub(crate) show_program_info: bool,
     pub(crate) show_about: bool,
     pub(crate) show_help: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) show_mcp_info: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) show_update_modal: bool,
     pub(crate) show_grader: bool,
+
+    // Stato interfaccia mobile / Android
+    pub(crate) mobile_tab: MobileTab,
+    pub(crate) mobile_vars_subtab: MobileVarsSubtab,
+    pub(crate) mobile_tools_subtab: MobileToolsSubtab,
+    pub(crate) show_mobile_menu: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) mobile_file_modal: Option<MobileFileModal>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) mobile_save_name: String,
 
     // Auto-Grader / Test automatici
     pub(crate) grader_suite: TestSuite,
@@ -267,13 +296,13 @@ pub struct FlowApp {
 
     // Auto-updater GitHub
     pub(crate) auto_check_updates: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     update_rx: Option<Receiver<UpdateMsg>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) available_update: Option<ReleaseInfo>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) update_status: String,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) update_busy: bool,
 
     // Documento e stato
@@ -415,11 +444,19 @@ impl FlowApp {
             show_program_info: false,
             show_about: false,
             show_help: false,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             show_mcp_info: false,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             show_update_modal: false,
             show_grader: false,
+            mobile_tab: MobileTab::Flow,
+            mobile_vars_subtab: MobileVarsSubtab::Variables,
+            mobile_tools_subtab: MobileToolsSubtab::Turtle,
+            show_mobile_menu: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            mobile_file_modal: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            mobile_save_name: String::new(),
             grader_suite: TestSuite::empty(),
             grader_report: None,
             grader_new_name: String::new(),
@@ -434,13 +471,13 @@ impl FlowApp {
             grader_edit_pattern: String::new(),
             grader_edit_exact: String::new(),
             auto_check_updates: saved.auto_check_updates,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             update_rx: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             available_update: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             update_status: lang.fmt_current_version(CURRENT_VERSION),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             update_busy: false,
             file_path: None,
             dirty: false,
@@ -476,7 +513,8 @@ impl FlowApp {
                     }
                 }
             }
-            // Controllo silenzioso aggiornamenti in background all'avvio (disattivato in Modalità Verifica)
+            // Controllo silenzioso aggiornamenti in background all'avvio (disattivato in Modalità Verifica e Android)
+            #[cfg(not(target_os = "android"))]
             if !exam_mode && app.auto_check_updates {
                 app.start_update_check(false);
             }
@@ -542,6 +580,7 @@ impl FlowApp {
             }
             self.collapsed_blocks.clear();
             self.selected_stmt = stmt_id;
+            self.mobile_tab = MobileTab::Flow;
         }
     }
 
@@ -579,7 +618,7 @@ impl FlowApp {
         }
         self.lang = new_lang;
         self.status = new_lang.tr().status_lang_switched.into();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         if !self.update_busy {
             if let Some(info) = &self.available_update {
                 self.update_status =
@@ -648,12 +687,15 @@ impl FlowApp {
         self.exam_mode = enabled;
         if enabled {
             self.show_code = false;
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             {
                 self.show_mcp_info = false;
             }
             if self.right_layout == RightPanelTab::Code {
                 self.right_layout = RightPanelTab::Variables;
+            }
+            if self.mobile_tab == MobileTab::Code {
+                self.mobile_tab = MobileTab::Flow;
             }
             self.status = t.status_exam_enabled.into();
         } else {
@@ -689,7 +731,7 @@ impl FlowApp {
         self.status = self.lang.fmt_example_loaded(label);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) fn start_update_check(&mut self, open_modal: bool) {
         if open_modal {
             self.show_update_modal = true;
@@ -706,7 +748,7 @@ impl FlowApp {
         });
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     pub(crate) fn start_update_install(&mut self) {
         let Some(info) = self.available_update.clone() else {
             return;
@@ -723,7 +765,7 @@ impl FlowApp {
         });
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn poll_updater(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.update_rx else {
             return;
@@ -779,6 +821,9 @@ impl FlowApp {
         } else {
             egui::Visuals::light()
         };
+        if cfg!(target_os = "android") {
+            apply_mobile_touch_style(&mut style);
+        }
         style.visuals.panel_fill = self.palette.window;
         style.visuals.window_fill = self.palette.window;
         style.visuals.override_text_color = Some(self.palette.window_text);
@@ -852,7 +897,7 @@ impl FlowApp {
     }
 
     pub(crate) fn open_file(&mut self, ctx: &egui::Context) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let _ = ctx;
             let t = self.lang.tr();
@@ -873,6 +918,11 @@ impl FlowApp {
                     self.status = self.lang.fmt_open_error(&e);
                 }
             }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = ctx;
+            self.mobile_file_modal = Some(MobileFileModal::Open);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -896,7 +946,7 @@ impl FlowApp {
             self.status = t.status_cpp_exam_disabled.into();
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let _ = ctx;
             let dialog = rfd::FileDialog::new()
@@ -907,6 +957,11 @@ impl FlowApp {
                     self.status = self.lang.fmt_cpp_import_error(&e);
                 }
             }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = ctx;
+            self.mobile_file_modal = Some(MobileFileModal::Open);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -925,7 +980,7 @@ impl FlowApp {
             self.status = t.status_py_exam_disabled.into();
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let _ = ctx;
             let dialog = rfd::FileDialog::new()
@@ -936,6 +991,11 @@ impl FlowApp {
                     self.status = self.lang.fmt_py_import_error(&e);
                 }
             }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = ctx;
+            self.mobile_file_modal = Some(MobileFileModal::Open);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -1027,7 +1087,7 @@ impl FlowApp {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| t.default_diagram_name.into());
 
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         {
             let target = if !save_as {
                 self.file_path.clone()
@@ -1059,6 +1119,29 @@ impl FlowApp {
                     Err(e) => self.status = self.lang.fmt_save_error(&e.to_string()),
                 }
             }
+        }
+        #[cfg(target_os = "android")]
+        {
+            if !save_as {
+                if let Some(p) = self.file_path.clone() {
+                    let xml = self.program.to_fprg_xml();
+                    match fs::write(&p, xml) {
+                        Ok(()) => {
+                            self.dirty = false;
+                            if !self.exam_mode {
+                                AppSettings::save_autosave(&self.program);
+                            }
+                            self.save_settings();
+                            let fname = p.file_name().unwrap_or_default().to_string_lossy();
+                            self.status = self.lang.fmt_saved(&fname);
+                        }
+                        Err(e) => self.status = self.lang.fmt_save_error(&e.to_string()),
+                    }
+                    return;
+                }
+            }
+            self.mobile_save_name = default_name;
+            self.mobile_file_modal = Some(MobileFileModal::SaveAs);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -1448,7 +1531,7 @@ impl FlowApp {
         if f4 {
             self.show_program_info = true;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         if !self.exam_mode
             && ctx.input(|i| {
                 (i.modifiers.ctrl || i.modifiers.command)
@@ -1483,7 +1566,7 @@ impl Drop for FlowApp {
 
 impl eframe::App for FlowApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         self.poll_updater(ctx);
         #[cfg(target_arch = "wasm32")]
         self.poll_web_uploads(ctx);
@@ -1552,178 +1635,182 @@ impl eframe::App for FlowApp {
             }
         }
 
-        self.render_top_chrome(ctx);
-        self.render_status_bar(ctx);
-        self.render_right_panel(ctx);
+        if is_mobile_layout(ctx.screen_rect().width()) {
+            self.render_mobile_ui(ctx);
+        } else {
+            self.render_top_chrome(ctx);
+            self.render_status_bar(ctx);
+            self.render_right_panel(ctx);
 
-        // Pannello centrale: diagramma di flusso strutturato (interattivo + minimappa + overlay diagnostica/collasso)
-        let mut actions = Vec::new();
-        let mut move_request = None;
-        let mut toggle_collapse: Option<usize> = None;
-        let exec_id = self
-            .interp
-            .as_ref()
-            .filter(|i| !i.finished && i.current_func_idx == self.current_func)
-            .and_then(|i| i.current_stmt_id);
-        let err_id = self
-            .interp
-            .as_ref()
-            .filter(|i| i.error.is_some() && i.current_func_idx == self.current_func)
-            .and_then(|i| i.current_stmt_id);
+            // Pannello centrale: diagramma di flusso strutturato (interattivo + minimappa + overlay diagnostica/collasso)
+            let mut actions = Vec::new();
+            let mut move_request = None;
+            let mut toggle_collapse: Option<usize> = None;
+            let exec_id = self
+                .interp
+                .as_ref()
+                .filter(|i| !i.finished && i.current_func_idx == self.current_func)
+                .and_then(|i| i.current_stmt_id);
+            let err_id = self
+                .interp
+                .as_ref()
+                .filter(|i| i.error.is_some() && i.current_func_idx == self.current_func)
+                .and_then(|i| i.current_stmt_id);
 
-        let cur_func_name = self
-            .program
-            .functions
-            .get(self.current_func)
-            .map(|f| f.name.as_str())
-            .unwrap_or("Main");
-        let mut diag_map: HashMap<usize, (bool, String)> = HashMap::new();
-        for d in &self.diagnostics {
-            if d.func_name.eq_ignore_ascii_case(cur_func_name) {
-                if let Some(sid) = d.stmt_id {
-                    let is_err = d.severity == DiagSeverity::Error;
-                    let msg = if self.lang.is_en() {
-                        &d.message_en
-                    } else {
-                        &d.message_it
-                    };
-                    diag_map
-                        .entry(sid)
-                        .and_modify(|(existing_err, existing_msg)| {
-                            *existing_err |= is_err;
-                            existing_msg.push('\n');
-                            existing_msg.push_str(msg);
-                        })
-                        .or_insert_with(|| (is_err, msg.clone()));
-                }
-            }
-        }
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(self.palette.page))
-            .show(ctx, |ui| {
-                let mut scroll = egui::ScrollArea::both()
-                    .id_salt("fg_canvas_scroll")
-                    .auto_shrink([false, false]);
-                if let Some(pending) = self.canvas_pending_scroll.take() {
-                    scroll = scroll.scroll_offset(pending);
-                }
-                let scroll_out = scroll.show(ui, |ui| {
-                    let func = &self.program.functions[self.current_func];
-                    let overlays = CanvasOverlayOptions {
-                        collapsed_blocks: Some(&self.collapsed_blocks),
-                        diagnostics: Some(&diag_map),
-                    };
-                    render_flowchart_with_overlays(
-                        ui,
-                        func,
-                        &self.palette,
-                        self.zoom,
-                        self.selected_stmt,
-                        exec_id,
-                        err_id,
-                        &mut self.drag_state,
-                        &overlays,
-                    )
-                });
-                self.last_canvas_viewport = scroll_out.inner_rect.size();
-                let render_res_ex = scroll_out.inner;
-                toggle_collapse = render_res_ex.toggle_collapse;
-                let render_res = render_res_ex.base;
-                actions = render_res.actions;
-                move_request = render_res.move_request;
-
-                if self.show_minimap {
-                    let vp = scroll_out.inner_rect;
-                    let pad = 16.0;
-                    let map_w = 176.0_f32.min((vp.width() - pad * 2.0).max(96.0));
-                    let map_h = 132.0_f32.min((vp.height() - pad * 2.0).max(76.0));
-                    if vp.width() >= map_w + pad && vp.height() >= map_h + pad {
-                        let map_rect = Rect::from_min_size(
-                            Pos2::new(vp.right() - map_w - pad, vp.bottom() - map_h - pad),
-                            Vec2::new(map_w, map_h),
-                        );
-                        let func = &self.program.functions[self.current_func];
-                        let canvas_size = Vec2::new(
-                            render_res.content_size.x.max(scroll_out.content_size.x),
-                            render_res.content_size.y.max(scroll_out.content_size.y),
-                        );
-                        let new_scroll = ui
-                            .scope_builder(egui::UiBuilder::new().max_rect(map_rect), |ui| {
-                                draw_minimap(
-                                    ui,
-                                    func,
-                                    &self.palette,
-                                    vp,
-                                    canvas_size,
-                                    scroll_out.state.offset,
-                                    self.zoom,
-                                )
+            let cur_func_name = self
+                .program
+                .functions
+                .get(self.current_func)
+                .map(|f| f.name.as_str())
+                .unwrap_or("Main");
+            let mut diag_map: HashMap<usize, (bool, String)> = HashMap::new();
+            for d in &self.diagnostics {
+                if d.func_name.eq_ignore_ascii_case(cur_func_name) {
+                    if let Some(sid) = d.stmt_id {
+                        let is_err = d.severity == DiagSeverity::Error;
+                        let msg = if self.lang.is_en() {
+                            &d.message_en
+                        } else {
+                            &d.message_it
+                        };
+                        diag_map
+                            .entry(sid)
+                            .and_modify(|(existing_err, existing_msg)| {
+                                *existing_err |= is_err;
+                                existing_msg.push('\n');
+                                existing_msg.push_str(msg);
                             })
-                            .inner;
-                        if let Some(target_offset) = new_scroll {
-                            self.canvas_pending_scroll = Some(target_offset);
-                            ctx.request_repaint();
-                        }
+                            .or_insert_with(|| (is_err, msg.clone()));
                     }
                 }
-            });
-
-        if let Some(cid) = toggle_collapse {
-            if !self.collapsed_blocks.remove(&cid) {
-                self.collapsed_blocks.insert(cid);
             }
-        }
 
-        if let Some(req) = move_request {
-            let prev_program = self.program.clone();
-            if apply_block_move(&mut self.program.functions[self.current_func], &req) {
-                self.undo_stack.push(prev_program);
-                if self.undo_stack.len() > 60 {
-                    self.undo_stack.remove(0);
-                }
-                self.redo_stack.clear();
-                self.dirty = true;
-                self.selected_stmt = Some(req.from_id);
-                self.insert_popup = None;
-                self.context_menu = None;
-                self.stop_execution();
-                self.refresh_diagnostics();
-                if !self.exam_mode {
-                    AppSettings::save_autosave(&self.program);
-                }
-                self.status = self.lang.tr().status_stmt_moved.into();
-            }
-        }
-
-        for action in actions {
-            match action {
-                CanvasAction::SelectStmt(id) => {
-                    self.selected_stmt = id;
-                    self.insert_popup = None;
-                    self.context_menu = None;
-                }
-                CanvasAction::EditStmt(id) => {
-                    self.selected_stmt = Some(id);
-                    self.insert_popup = None;
-                    self.context_menu = None;
-                    self.open_stmt_editor(id);
-                }
-                CanvasAction::InsertAt(loc, pos) => {
-                    self.context_menu = None;
-                    self.insert_popup = Some(InsertPopup { loc, pos });
-                }
-                CanvasAction::ContextStmt(id, pos) => {
-                    self.selected_stmt = Some(id);
-                    self.insert_popup = None;
-                    self.context_menu = Some(ContextMenu {
-                        stmt_id: Some(id),
-                        pos,
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(self.palette.page))
+                .show(ctx, |ui| {
+                    let mut scroll = egui::ScrollArea::both()
+                        .id_salt("fg_canvas_scroll")
+                        .auto_shrink([false, false]);
+                    if let Some(pending) = self.canvas_pending_scroll.take() {
+                        scroll = scroll.scroll_offset(pending);
+                    }
+                    let scroll_out = scroll.show(ui, |ui| {
+                        let func = &self.program.functions[self.current_func];
+                        let overlays = CanvasOverlayOptions {
+                            collapsed_blocks: Some(&self.collapsed_blocks),
+                            diagnostics: Some(&diag_map),
+                        };
+                        render_flowchart_with_overlays(
+                            ui,
+                            func,
+                            &self.palette,
+                            self.zoom,
+                            self.selected_stmt,
+                            exec_id,
+                            err_id,
+                            &mut self.drag_state,
+                            &overlays,
+                        )
                     });
+                    self.last_canvas_viewport = scroll_out.inner_rect.size();
+                    let render_res_ex = scroll_out.inner;
+                    toggle_collapse = render_res_ex.toggle_collapse;
+                    let render_res = render_res_ex.base;
+                    actions = render_res.actions;
+                    move_request = render_res.move_request;
+
+                    if self.show_minimap {
+                        let vp = scroll_out.inner_rect;
+                        let pad = 16.0;
+                        let map_w = 176.0_f32.min((vp.width() - pad * 2.0).max(96.0));
+                        let map_h = 132.0_f32.min((vp.height() - pad * 2.0).max(76.0));
+                        if vp.width() >= map_w + pad && vp.height() >= map_h + pad {
+                            let map_rect = Rect::from_min_size(
+                                Pos2::new(vp.right() - map_w - pad, vp.bottom() - map_h - pad),
+                                Vec2::new(map_w, map_h),
+                            );
+                            let func = &self.program.functions[self.current_func];
+                            let canvas_size = Vec2::new(
+                                render_res.content_size.x.max(scroll_out.content_size.x),
+                                render_res.content_size.y.max(scroll_out.content_size.y),
+                            );
+                            let new_scroll = ui
+                                .scope_builder(egui::UiBuilder::new().max_rect(map_rect), |ui| {
+                                    draw_minimap(
+                                        ui,
+                                        func,
+                                        &self.palette,
+                                        vp,
+                                        canvas_size,
+                                        scroll_out.state.offset,
+                                        self.zoom,
+                                    )
+                                })
+                                .inner;
+                            if let Some(target_offset) = new_scroll {
+                                self.canvas_pending_scroll = Some(target_offset);
+                                ctx.request_repaint();
+                            }
+                        }
+                    }
+                });
+
+            if let Some(cid) = toggle_collapse {
+                if !self.collapsed_blocks.remove(&cid) {
+                    self.collapsed_blocks.insert(cid);
                 }
-                CanvasAction::ContextCanvas(pos) => {
+            }
+
+            if let Some(req) = move_request {
+                let prev_program = self.program.clone();
+                if apply_block_move(&mut self.program.functions[self.current_func], &req) {
+                    self.undo_stack.push(prev_program);
+                    if self.undo_stack.len() > 60 {
+                        self.undo_stack.remove(0);
+                    }
+                    self.redo_stack.clear();
+                    self.dirty = true;
+                    self.selected_stmt = Some(req.from_id);
                     self.insert_popup = None;
-                    self.context_menu = Some(ContextMenu { stmt_id: None, pos });
+                    self.context_menu = None;
+                    self.stop_execution();
+                    self.refresh_diagnostics();
+                    if !self.exam_mode {
+                        AppSettings::save_autosave(&self.program);
+                    }
+                    self.status = self.lang.tr().status_stmt_moved.into();
+                }
+            }
+
+            for action in actions {
+                match action {
+                    CanvasAction::SelectStmt(id) => {
+                        self.selected_stmt = id;
+                        self.insert_popup = None;
+                        self.context_menu = None;
+                    }
+                    CanvasAction::EditStmt(id) => {
+                        self.selected_stmt = Some(id);
+                        self.insert_popup = None;
+                        self.context_menu = None;
+                        self.open_stmt_editor(id);
+                    }
+                    CanvasAction::InsertAt(loc, pos) => {
+                        self.context_menu = None;
+                        self.insert_popup = Some(InsertPopup { loc, pos });
+                    }
+                    CanvasAction::ContextStmt(id, pos) => {
+                        self.selected_stmt = Some(id);
+                        self.insert_popup = None;
+                        self.context_menu = Some(ContextMenu {
+                            stmt_id: Some(id),
+                            pos,
+                        });
+                    }
+                    CanvasAction::ContextCanvas(pos) => {
+                        self.insert_popup = None;
+                        self.context_menu = Some(ContextMenu { stmt_id: None, pos });
+                    }
                 }
             }
         }

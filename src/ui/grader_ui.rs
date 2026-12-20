@@ -5,14 +5,14 @@ use crate::grader::{
 };
 #[cfg(target_arch = "wasm32")]
 use crate::model::decode_text_lossy;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use crate::model::read_text_lossy;
 use crate::model::Program;
 use crate::ui::FlowApp;
 use eframe::egui::{self, Color32};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::fs;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::path::Path;
 
 fn parse_student_program(fname: &str, text: &str) -> Result<Program, String> {
@@ -32,7 +32,7 @@ fn parse_student_program(fname: &str, text: &str) -> Result<Program, String> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn load_student_program(path: &Path) -> Result<Program, String> {
     let text = read_text_lossy(path)?;
     let fname = path
@@ -490,7 +490,7 @@ impl FlowApp {
             self.grader_report = None;
         }
         if load_suite {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter(t.filter_test_suite, &["json"])
@@ -513,7 +513,7 @@ impl FlowApp {
             }
         }
         if save_suite {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             {
                 if let Some(mut path) = rfd::FileDialog::new()
                     .add_filter(t.filter_test_suite, &["json"])
@@ -543,7 +543,7 @@ impl FlowApp {
             }
         }
         if export_class_html {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
             {
                 let dialog = if self.exam_mode {
                     rfd::FileDialog::new()
