@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "flowgocraft"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "android-activity",
  "console_error_panic_hook",
