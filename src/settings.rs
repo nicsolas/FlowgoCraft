@@ -66,7 +66,7 @@ pub fn init_android_paths(internal: Option<PathBuf>, external: Option<PathBuf>) 
     }
 }
 
-/// Cartella progetti/esportazioni per l'interfaccia mobile/Android.
+/// Cartella progetti/esportazioni per l'interfaccia mobile (Android / iOS).
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 pub fn mobile_projects_dir() -> PathBuf {
@@ -79,16 +79,31 @@ pub fn mobile_projects_dir() -> PathBuf {
             return int.join("projects");
         }
     }
+    #[cfg(target_os = "ios")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home).join("Documents");
+        }
+    }
     config_dir().join("projects")
 }
 
-/// Cartella di configurazione utente (`~/.config/flowgocraft` su Linux, `%APPDATA%\FlowgoCraft` su Windows, storage interno su Android).
+/// Cartella di configurazione utente (`~/.config/flowgocraft` su Linux, `%APPDATA%\FlowgoCraft` su Windows, storage app su Android/iOS).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn config_dir() -> PathBuf {
     #[cfg(target_os = "android")]
     {
         if let Some(int) = ANDROID_INTERNAL_DIR.get() {
             return int.join("config");
+        }
+    }
+    #[cfg(target_os = "ios")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("FlowgoCraft");
         }
     }
     #[cfg(target_os = "windows")]

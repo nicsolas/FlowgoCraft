@@ -57,3 +57,15 @@ jobs:
           tool: cargo-ndk
       - name: Build and verify Android ARM64 APK
         run: ./packaging/build-android-apk.sh flowgocraft-android-arm64.apk
+
+  ios-ipa:
+    name: CI (ios-arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build unsigned iOS ARM64 IPA
+        run: ./packaging/build-ios-ipa.sh flowgocraft-ios-arm64.ipa

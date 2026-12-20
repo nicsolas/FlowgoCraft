@@ -4,7 +4,11 @@ mod codegen;
 mod cpp_import;
 mod eval;
 mod grader;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 mod mcp;
 mod model;
 mod py_import;
@@ -12,26 +16,54 @@ mod settings;
 mod share;
 mod theme;
 mod ui;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 mod updater;
 #[cfg(target_arch = "wasm32")]
 mod web_io;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use crate::eval::{Interpreter, StepResult};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use crate::model::{read_text_lossy, Program, VarType};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use crate::settings::AppSettings;
 use crate::settings::UiLang;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use std::io::{self, Write};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use std::path::Path;
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn var_type_label(vt: VarType, lang: UiLang) -> &'static str {
     match lang {
         UiLang::It => vt.label_it(),
@@ -83,7 +115,11 @@ pub(crate) fn parse_url_query(search: &str) -> (bool, Option<UiLang>) {
     (exam_mode, lang_override)
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn extract_lang_flag(raw_args: &[String]) -> Result<(Option<UiLang>, Vec<String>), String> {
     let mut lang_override: Option<UiLang> = None;
     let mut clean = Vec::with_capacity(raw_args.len());
@@ -122,7 +158,11 @@ fn extract_lang_flag(raw_args: &[String]) -> Result<(Option<UiLang>, Vec<String>
     Ok((lang_override, clean))
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn fmt_points(v: f64) -> String {
     if (v - v.round()).abs() < 1e-6 {
         format!("{:.0}", v.round())
@@ -131,7 +171,11 @@ fn fmt_points(v: f64) -> String {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn load_program_from_file(path: &Path) -> Result<Program, String> {
     let text = read_text_lossy(path)?;
     let ext = path
@@ -153,7 +197,11 @@ fn load_program_from_file(path: &Path) -> Result<Program, String> {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn run_cli_file(path: &str, lang: UiLang) -> Result<(), String> {
     let program = load_program_from_file(Path::new(path))?;
     let mut interp = Interpreter::start(&program);
@@ -200,7 +248,11 @@ fn run_cli_file(path: &str, lang: UiLang) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn run_grade_cli(args: &[String], lang: UiLang) -> Result<(), String> {
     let Some(suite_path) = args.get(2) else {
         return Err(match lang {
@@ -350,7 +402,11 @@ fn run_grade_cli(args: &[String], lang: UiLang) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn print_usage(lang: UiLang) {
     match lang {
         UiLang::It => println!(
@@ -386,7 +442,11 @@ fn print_usage(lang: UiLang) {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 pub fn desktop_main() {
     updater::cleanup_old_binary();
     let raw_args: Vec<String> = std::env::args().collect();
@@ -495,6 +555,11 @@ pub fn android_main(app: android_activity::AndroidApp) {
     let _ = ui::run_android(app);
 }
 
+#[cfg(target_os = "ios")]
+pub fn ios_main() {
+    let _ = ui::run_ios();
+}
+
 #[cfg(target_arch = "wasm32")]
 pub fn web_main() {
     use wasm_bindgen::JsCast as _;
@@ -547,7 +612,11 @@ pub fn web_main() {
     });
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn normalize_cli_path(raw: &str) -> std::path::PathBuf {
     if let Some(rest) = raw.strip_prefix("file://") {
         let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
@@ -557,7 +626,11 @@ fn normalize_cli_path(raw: &str) -> std::path::PathBuf {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

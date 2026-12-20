@@ -1,17 +1,29 @@
 use crate::cpp_import::import_cpp;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::grader::{export_weighted_class_html_report, WeightedStudentGradeRow};
 use crate::grader::{run_test_suite, TestCase, TestCaseOptions, TestSuite};
 #[cfg(target_arch = "wasm32")]
 use crate::model::decode_text_lossy;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use crate::model::read_text_lossy;
 use crate::model::Program;
 use crate::ui::FlowApp;
 use eframe::egui::{self, Color32};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use std::fs;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use std::path::Path;
 
 fn parse_student_program(fname: &str, text: &str) -> Result<Program, String> {
@@ -31,7 +43,11 @@ fn parse_student_program(fname: &str, text: &str) -> Result<Program, String> {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 fn load_student_program(path: &Path) -> Result<Program, String> {
     let text = read_text_lossy(path)?;
     let fname = path
@@ -489,7 +505,11 @@ impl FlowApp {
             self.grader_report = None;
         }
         if load_suite {
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter(t.filter_test_suite, &["json"])
@@ -512,7 +532,11 @@ impl FlowApp {
             }
         }
         if save_suite {
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             {
                 if let Some(mut path) = rfd::FileDialog::new()
                     .add_filter(t.filter_test_suite, &["json"])
@@ -542,7 +566,11 @@ impl FlowApp {
             }
         }
         if export_class_html {
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             {
                 let dialog = if self.exam_mode {
                     rfd::FileDialog::new()

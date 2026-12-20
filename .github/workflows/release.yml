@@ -140,9 +140,25 @@ jobs:
           name: android-arm64
           path: flowgocraft-android-arm64.apk
 
+  build-ios:
+    name: Build iOS (ARM64 Unsigned IPA)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build unsigned iOS ARM64 IPA
+        run: ./packaging/build-ios-ipa.sh flowgocraft-ios-arm64.ipa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-arm64
+          path: flowgocraft-ios-arm64.ipa
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-linux, build-windows, build-macos, build-android]
+    needs: [build-linux, build-windows, build-macos, build-android, build-ios]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
@@ -157,12 +173,17 @@ jobs:
           name: FlowgoCraft ${{ github.ref_name }}
           generate_release_notes: true
           body: |
-            ## Quick Install (Windows, macOS, Linux & Android — `x86_64` & `ARM64`)
+            ## Quick Install (Windows, macOS, Linux, Android & iOS — `x86_64` & `ARM64`)
 
             ### Android (`ARM64` Native APK)
             1. Download **`flowgocraft-android-arm64.apk`** on your Android phone or tablet (Android 8.0+).
             2. Tap the downloaded APK to install (allow "Install unknown apps" if prompted).
             3. Includes a dedicated touch-first mobile interface (Flowchart, Console, Variables/Trace, Code, Turtle/Problems) and built-in project manager.
+
+            ### iOS / iPadOS (`ARM64` Unsigned IPA)
+            1. Download **`flowgocraft-ios-arm64.ipa`** (iOS 15.0+, Metal / `wgpu` native backend).
+            2. Sideload & sign with **AltStore**, **SideStore**, **Sideloadly**, or **TrollStore** (or re-sign with your Apple Developer certificate).
+            3. Saved `.fprg`, `.svg`, `.html`, and `.csv` files are directly accessible in the iOS **Files** app.
 
             ### Windows (`x86_64` and `ARM64`)
             1. Download **`flowgocraft-windows-x86_64.zip`** (Intel/AMD 64-bit) or **`flowgocraft-windows-aarch64.zip`** (Windows on ARM / Snapdragon) and extract it.
@@ -180,6 +201,7 @@ jobs:
             3. **Portable**: `./flowgocraft`.
           files: |
             artifacts/flowgocraft-android-arm64.apk
+            artifacts/flowgocraft-ios-arm64.ipa
             artifacts/flowgocraft-linux-x86_64.tar.gz
             artifacts/flowgocraft-linux-aarch64.tar.gz
             artifacts/flowgocraft-windows-x86_64.zip

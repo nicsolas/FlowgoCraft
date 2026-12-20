@@ -2,9 +2,17 @@ use crate::theme::{mix_color, parse_schemes_from_zip_bytes, BlockStyle, BlockSty
 use crate::ui::FlowApp;
 use eframe::egui::{self, Color32, Sense, Stroke, Vec2};
 use std::collections::BTreeMap;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use std::fs;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use std::path::Path;
 
 fn block_base_fill(palette: &Palette, kind: BlockStyleKind) -> Color32 {
@@ -60,7 +68,11 @@ pub(crate) fn filter_palettes<'a>(
 impl FlowApp {
     pub(super) fn import_schemes_dialog(&mut self, ctx: &egui::Context) {
         let _ = ctx;
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             let lang = self.lang;
             let t = lang.tr();
@@ -298,7 +310,11 @@ impl FlowApp {
         let mut open = true;
         let mut changed = false;
         let mut reset_to_classic = false;
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         let mut pick_bg_image = false;
 
         egui::Window::new(t.theme_editor_title)
@@ -357,7 +373,11 @@ impl FlowApp {
                                 ui.end_row();
                             });
 
-                        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+                        #[cfg(all(
+                            not(target_arch = "wasm32"),
+                            not(target_os = "android"),
+                            not(target_os = "ios")
+                        ))]
                         {
                             ui.separator();
                             ui.label(egui::RichText::new(t.theme_bg_image_hdr).strong());
@@ -520,7 +540,11 @@ impl FlowApp {
                     });
             });
 
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         if pick_bg_image {
             if let Some(path) = rfd::FileDialog::new()
                 .add_filter(t.filter_images, &["png", "jpg", "jpeg", "webp"])

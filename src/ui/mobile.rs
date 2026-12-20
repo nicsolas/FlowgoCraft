@@ -50,10 +50,10 @@ pub(crate) enum MobileFileModal {
     SaveAs,
 }
 
-/// Restituisce `true` quando l'app deve usare l'interfaccia touch mobile (sempre su Android,
+/// Restituisce `true` quando l'app deve usare l'interfaccia touch mobile (sempre su Android/iOS,
 /// oppure su finestre molto strette).
 pub(crate) fn is_mobile_layout(screen_width: f32) -> bool {
-    cfg!(target_os = "android") || screen_width < 720.0
+    cfg!(any(target_os = "android", target_os = "ios")) || screen_width < 720.0
 }
 
 /// Applica dimensioni e spaziature touch-friendly allo stile egui per Android.
@@ -272,7 +272,13 @@ impl FlowApp {
 
     fn render_mobile_top_bar(&mut self, ctx: &egui::Context) {
         let is_en = self.lang.is_en();
-        let top_inset: i8 = if cfg!(target_os = "android") { 28 } else { 6 };
+        let top_inset: i8 = if cfg!(target_os = "ios") {
+            44
+        } else if cfg!(target_os = "android") {
+            28
+        } else {
+            6
+        };
         let header_bg = if self.palette.is_dark() {
             Color32::from_rgb(24, 28, 36)
         } else {
@@ -535,7 +541,13 @@ impl FlowApp {
 
     fn render_mobile_bottom_nav(&mut self, ctx: &egui::Context, waiting_input: bool) {
         let is_en = self.lang.is_en();
-        let bottom_inset: i8 = if cfg!(target_os = "android") { 16 } else { 6 };
+        let bottom_inset: i8 = if cfg!(target_os = "ios") {
+            22
+        } else if cfg!(target_os = "android") {
+            16
+        } else {
+            6
+        };
         let bar_bg = if self.palette.is_dark() {
             Color32::from_rgb(22, 26, 34)
         } else {

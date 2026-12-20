@@ -153,7 +153,11 @@ impl FlowApp {
     pub(super) fn export_svg(&mut self) {
         let func = &self.program.functions[self.current_func];
         let default_name = format!("{}.svg", func.name);
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             let t = self.lang.tr();
             if let Some(mut path) = rfd::FileDialog::new()
@@ -174,7 +178,7 @@ impl FlowApp {
                 }
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let dir = crate::settings::mobile_projects_dir();
             let _ = fs::create_dir_all(&dir);
@@ -211,7 +215,11 @@ impl FlowApp {
         } else {
             format!("{}_scheda.html", func.name)
         };
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             let t = self.lang.tr();
             if let Some(mut path) = rfd::FileDialog::new()
@@ -233,7 +241,7 @@ impl FlowApp {
                 }
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let dir = crate::settings::mobile_projects_dir();
             let _ = fs::create_dir_all(&dir);
@@ -275,7 +283,11 @@ impl FlowApp {
                 self.program.functions[self.current_func].name
             )
         };
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             if let Some(mut path) = rfd::FileDialog::new()
                 .add_filter(t.filter_trace_csv, &["csv"])
@@ -294,7 +306,7 @@ impl FlowApp {
                 }
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let dir = crate::settings::mobile_projects_dir();
             let _ = fs::create_dir_all(&dir);

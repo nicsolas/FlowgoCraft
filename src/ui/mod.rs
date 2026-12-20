@@ -32,7 +32,11 @@ use crate::ui::mobile::{
     apply_mobile_touch_style, is_mobile_layout, MobileTab, MobileToolsSubtab, MobileVarsSubtab,
 };
 use crate::ui::theme_ui::ThemeBrightnessFilter;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use crate::updater::{self, ReleaseInfo};
 use crate::CURRENT_VERSION;
 use eframe::egui::{self, Pos2, Rect, Vec2};
@@ -42,14 +46,26 @@ use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::path::PathBuf;
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 const APP_ICON_RGBA: &[u8] = include_bytes!("../../packaging/icon_64.rgba");
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 enum UpdateMsg {
     Checked(Result<Option<ReleaseInfo>, String>),
     Installed(Result<(), String>),
@@ -130,13 +146,21 @@ fn window_title(lang: Lang, exam_mode: bool) -> String {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 #[allow(dead_code)]
 pub fn run(initial_file: Option<PathBuf>, exam_mode: bool) -> eframe::Result<()> {
     run_with_lang(initial_file, exam_mode, None)
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "android"),
+    not(target_os = "ios")
+))]
 pub fn run_with_lang(
     initial_file: Option<PathBuf>,
     exam_mode: bool,
@@ -176,6 +200,19 @@ pub fn run_with_lang(
 pub fn run_android(app: android_activity::AndroidApp) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         android_app: Some(app),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "FlowgoCraft",
+        options,
+        Box::new(move |cc| Ok(Box::new(FlowApp::new(cc, None, false, None)))),
+    )
+}
+
+#[cfg(target_os = "ios")]
+pub fn run_ios() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     eframe::run_native(
@@ -263,9 +300,17 @@ pub struct FlowApp {
     pub(crate) show_program_info: bool,
     pub(crate) show_about: bool,
     pub(crate) show_help: bool,
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub(crate) show_mcp_info: bool,
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub(crate) show_update_modal: bool,
     pub(crate) show_grader: bool,
 
@@ -297,13 +342,29 @@ pub struct FlowApp {
 
     // Auto-updater GitHub
     pub(crate) auto_check_updates: bool,
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     update_rx: Option<Receiver<UpdateMsg>>,
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub(crate) available_update: Option<ReleaseInfo>,
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub(crate) update_status: String,
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub(crate) update_busy: bool,
 
     // Documento e stato
@@ -445,9 +506,17 @@ impl FlowApp {
             show_program_info: false,
             show_about: false,
             show_help: false,
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             show_mcp_info: false,
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             show_update_modal: false,
             show_grader: false,
             mobile_tab: MobileTab::Flow,
@@ -473,13 +542,29 @@ impl FlowApp {
             grader_edit_pattern: String::new(),
             grader_edit_exact: String::new(),
             auto_check_updates: saved.auto_check_updates,
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             update_rx: None,
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             available_update: None,
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             update_status: lang.fmt_current_version(CURRENT_VERSION),
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             update_busy: false,
             file_path: None,
             dirty: false,
@@ -515,8 +600,8 @@ impl FlowApp {
                     }
                 }
             }
-            // Controllo silenzioso aggiornamenti in background all'avvio (disattivato in Modalità Verifica e Android)
-            #[cfg(not(target_os = "android"))]
+            // Controllo silenzioso aggiornamenti in background all'avvio (disattivato in Modalità Verifica e su Mobile)
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if !exam_mode && app.auto_check_updates {
                 app.start_update_check(false);
             }
@@ -620,7 +705,11 @@ impl FlowApp {
         }
         self.lang = new_lang;
         self.status = new_lang.tr().status_lang_switched.into();
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         if !self.update_busy {
             if let Some(info) = &self.available_update {
                 self.update_status =
@@ -689,7 +778,11 @@ impl FlowApp {
         self.exam_mode = enabled;
         if enabled {
             self.show_code = false;
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            #[cfg(all(
+                not(target_arch = "wasm32"),
+                not(target_os = "android"),
+                not(target_os = "ios")
+            ))]
             {
                 self.show_mcp_info = false;
             }
@@ -733,7 +826,11 @@ impl FlowApp {
         self.status = self.lang.fmt_example_loaded(label);
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub(crate) fn start_update_check(&mut self, open_modal: bool) {
         if open_modal {
             self.show_update_modal = true;
@@ -750,7 +847,11 @@ impl FlowApp {
         });
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     pub(crate) fn start_update_install(&mut self) {
         let Some(info) = self.available_update.clone() else {
             return;
@@ -767,7 +868,11 @@ impl FlowApp {
         });
     }
 
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(target_os = "android"),
+        not(target_os = "ios")
+    ))]
     fn poll_updater(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.update_rx else {
             return;
@@ -823,7 +928,7 @@ impl FlowApp {
         } else {
             egui::Visuals::light()
         };
-        if cfg!(target_os = "android") {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
             apply_mobile_touch_style(&mut style);
         }
         style.visuals.panel_fill = self.palette.window;
@@ -899,7 +1004,11 @@ impl FlowApp {
     }
 
     pub(crate) fn open_file(&mut self, ctx: &egui::Context) {
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             let _ = ctx;
             let t = self.lang.tr();
@@ -921,7 +1030,7 @@ impl FlowApp {
                 }
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = ctx;
             self.mobile_file_modal = Some(MobileFileModal::Open);
@@ -948,7 +1057,11 @@ impl FlowApp {
             self.status = t.status_cpp_exam_disabled.into();
             return;
         }
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             let _ = ctx;
             let dialog = rfd::FileDialog::new()
@@ -960,7 +1073,7 @@ impl FlowApp {
                 }
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = ctx;
             self.mobile_file_modal = Some(MobileFileModal::Open);
@@ -982,7 +1095,11 @@ impl FlowApp {
             self.status = t.status_py_exam_disabled.into();
             return;
         }
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             let _ = ctx;
             let dialog = rfd::FileDialog::new()
@@ -994,7 +1111,7 @@ impl FlowApp {
                 }
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let _ = ctx;
             self.mobile_file_modal = Some(MobileFileModal::Open);
@@ -1089,7 +1206,11 @@ impl FlowApp {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| t.default_diagram_name.into());
 
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         {
             let target = if !save_as {
                 self.file_path.clone()
@@ -1122,7 +1243,7 @@ impl FlowApp {
                 }
             }
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             if !save_as {
                 if let Some(p) = self.file_path.clone() {
@@ -1533,7 +1654,11 @@ impl FlowApp {
         if f4 {
             self.show_program_info = true;
         }
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         if !self.exam_mode
             && ctx.input(|i| {
                 (i.modifiers.ctrl || i.modifiers.command)
@@ -1568,7 +1693,11 @@ impl Drop for FlowApp {
 
 impl eframe::App for FlowApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(target_os = "android"),
+            not(target_os = "ios")
+        ))]
         self.poll_updater(ctx);
         #[cfg(target_arch = "wasm32")]
         self.poll_web_uploads(ctx);

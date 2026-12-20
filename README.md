@@ -97,6 +97,11 @@ Download the package for your operating system from the **[GitHub Releases](http
 2. Tap the downloaded APK to install (enable "Install unknown apps" if prompted).
 3. Features a dedicated touch-first mobile interface (bottom navigation for Flowchart, Console, Variables/Trace, Code, Turtle/Problems, contextual block action bar, and built-in project manager).
 
+### iOS / iPadOS (`ARM64` Unsigned IPA)
+1. Download **`flowgocraft-ios-arm64.ipa`** (iOS 15.0+, Metal/`wgpu` native backend).
+2. Sideload and sign via **AltStore**, **SideStore**, **Sideloadly**, or **TrollStore** (or re-sign with an Apple Developer certificate).
+3. Uses the same touch-first mobile interface, with saved `.fprg`/`.svg`/`.html` files visible directly in the iOS **Files** app.
+
 ### WebAssembly (Browser / Offline PWA on GitHub Pages)
 Run FlowgoCraft directly in any modern browser or Chromebook without installation (deployed automatically via `.github/workflows/pages.yml` using `trunk`, with full **PWA offline support** via `manifest.webmanifest` + `sw.js`).
 - Supports URL query parameters (`?lang=en`, `?lang=it`, `?exam=1`) and zero-backend **shareable flowchart links** (`#share=...`).
