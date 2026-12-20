@@ -1,10 +1,10 @@
 [package]
 name = "flowgocraft"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2021"
 
 [lib]
-name = "flowgocraft"
+name = "flowgocraft_lib"
 path = "src/lib.rs"
 crate-type = ["rlib", "cdylib"]
 
