@@ -916,8 +916,63 @@ impl FlowApp {
         ui.separator();
 
         let waiting = self.interp.as_ref().and_then(|i| i.pending_input.clone());
+        let mobile = crate::ui::mobile::is_mobile_layout(ui.ctx().screen_rect().width());
 
-        let input_area_h = if self.console_input_error.is_some() {
+        // Su mobile/Android mostra la barra di input in alto (sopra la tastiera virtuale)
+        if mobile && waiting.is_some() {
+            if let Some(err) = &self.console_input_error {
+                ui.label(
+                    egui::RichText::new(err)
+                        .small()
+                        .color(Color32::from_rgb(220, 65, 65)),
+                );
+            }
+            let mut submit_now = false;
+            ui.horizontal(|ui| {
+                let hint = if let Some(req) = &waiting {
+                    lang.fmt_console_input_hint(&req.var_name, req.var_type)
+                } else {
+                    t.console_idle_hint.into()
+                };
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.console_input)
+                        .desired_width((ui.available_width() - 92.0).max(120.0))
+                        .hint_text(hint),
+                );
+                if self.console_focus_needed {
+                    edit.request_focus();
+                    self.console_focus_needed = false;
+                }
+                if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submit_now = true;
+                }
+                let send_lbl = if lang.is_en() {
+                    "Send ⬆"
+                } else {
+                    "Invia ⬆"
+                };
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(send_lbl).color(Color32::WHITE).strong(),
+                        )
+                        .fill(Color32::from_rgb(38, 152, 82))
+                        .min_size(Vec2::new(82.0, 38.0)),
+                    )
+                    .clicked()
+                {
+                    submit_now = true;
+                }
+            });
+            if submit_now {
+                self.submit_console_input();
+            }
+            ui.separator();
+        }
+
+        let input_area_h = if mobile {
+            8.0
+        } else if self.console_input_error.is_some() {
             60.0
         } else {
             38.0
@@ -1019,50 +1074,52 @@ impl FlowApp {
                 }
             });
 
-        ui.separator();
-        if let Some(err) = &self.console_input_error {
-            ui.label(
-                egui::RichText::new(err)
-                    .small()
-                    .color(Color32::from_rgb(190, 40, 40)),
-            );
-        }
-        let mut submit_now = false;
-        ui.horizontal(|ui| {
-            let hint = if let Some(req) = &waiting {
-                lang.fmt_console_input_hint(&req.var_name, req.var_type)
-            } else {
-                t.console_idle_hint.into()
-            };
-            let edit = ui.add_enabled(
-                waiting.is_some(),
-                egui::TextEdit::singleline(&mut self.console_input)
-                    .desired_width((ui.available_width() - 48.0).max(80.0))
-                    .hint_text(hint),
-            );
-            if self.console_focus_needed && waiting.is_some() {
-                edit.request_focus();
-                self.console_focus_needed = false;
+        if !mobile {
+            ui.separator();
+            if let Some(err) = &self.console_input_error {
+                ui.label(
+                    egui::RichText::new(err)
+                        .small()
+                        .color(Color32::from_rgb(190, 40, 40)),
+                );
             }
-            if waiting.is_some()
-                && edit.lost_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Enter))
-            {
-                submit_now = true;
-            }
-            if ui
-                .add_enabled(
+            let mut submit_now = false;
+            ui.horizontal(|ui| {
+                let hint = if let Some(req) = &waiting {
+                    lang.fmt_console_input_hint(&req.var_name, req.var_type)
+                } else {
+                    t.console_idle_hint.into()
+                };
+                let edit = ui.add_enabled(
                     waiting.is_some(),
-                    egui::Button::new("⬆").min_size(Vec2::new(34.0, 24.0)),
-                )
-                .on_hover_text(t.console_send_tip)
-                .clicked()
-            {
-                submit_now = true;
+                    egui::TextEdit::singleline(&mut self.console_input)
+                        .desired_width((ui.available_width() - 48.0).max(80.0))
+                        .hint_text(hint),
+                );
+                if self.console_focus_needed && waiting.is_some() {
+                    edit.request_focus();
+                    self.console_focus_needed = false;
+                }
+                if waiting.is_some()
+                    && edit.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    submit_now = true;
+                }
+                if ui
+                    .add_enabled(
+                        waiting.is_some(),
+                        egui::Button::new("⬆").min_size(Vec2::new(34.0, 24.0)),
+                    )
+                    .on_hover_text(t.console_send_tip)
+                    .clicked()
+                {
+                    submit_now = true;
+                }
+            });
+            if submit_now {
+                self.submit_console_input();
             }
-        });
-        if submit_now {
-            self.submit_console_input();
         }
     }
 

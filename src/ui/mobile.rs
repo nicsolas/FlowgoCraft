@@ -2,13 +2,16 @@ use crate::analyzer::DiagSeverity;
 use crate::canvas::{
     apply_block_move, render_flowchart_with_overlays, CanvasAction, CanvasOverlayOptions,
 };
+use crate::model::InsertLocation;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::model::Program;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::settings::{mobile_projects_dir, AppSettings};
 use crate::ui::i18n::Lang;
 use crate::ui::{ContextMenu, FlowApp, InsertPopup};
-use eframe::egui::{self, Color32, CornerRadius, FontId, Id, RichText, Stroke, TextStyle, Vec2};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontId, Id, Pos2, RichText, Stroke, TextStyle, Vec2,
+};
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
@@ -105,25 +108,166 @@ fn list_mobile_project_files() -> Vec<PathBuf> {
 impl FlowApp {
     /// Renderizza l'intera interfaccia touch ottimizzata per Android / mobile.
     pub(super) fn render_mobile_ui(&mut self, ctx: &egui::Context) {
-        // Se l'interprete richiede un input, porta subito l'utente sulla Console.
+        // Porta l'utente sulla Console SOLO una volta quando scatta una nuova richiesta di Input,
+        // lasciandolo sempre libero di tornare al Diagramma o alle altre schede.
         let waiting_input = self
             .interp
             .as_ref()
             .is_some_and(|i| i.pending_input.is_some());
-        if waiting_input && self.mobile_tab != MobileTab::Console {
+        if waiting_input && !self.mobile_was_waiting_input && self.mobile_tab != MobileTab::Console
+        {
             self.mobile_tab = MobileTab::Console;
             self.console_focus_needed = true;
         }
+        self.mobile_was_waiting_input = waiting_input;
+
         if self.exam_mode && self.mobile_tab == MobileTab::Code {
             self.mobile_tab = MobileTab::Flow;
         }
 
         self.render_mobile_top_bar(ctx);
+        self.render_mobile_execution_banner(ctx, waiting_input);
         self.render_mobile_bottom_nav(ctx, waiting_input);
         self.render_mobile_body(ctx);
         self.render_mobile_menu_sheet(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.render_mobile_file_modal(ctx);
+    }
+
+    /// Barra contestuale di stato esecuzione con passaggio immediato tra Esecuzione e Diagramma.
+    fn render_mobile_execution_banner(&mut self, ctx: &egui::Context, waiting_input: bool) {
+        let Some(interp) = &self.interp else {
+            return;
+        };
+        let is_en = self.lang.is_en();
+        let (bg, fg, status_lbl) = if interp.error.is_some() {
+            (
+                Color32::from_rgb(138, 36, 36),
+                Color32::WHITE,
+                if is_en {
+                    "✖ Runtime Error"
+                } else {
+                    "✖ Errore esecuzione"
+                },
+            )
+        } else if waiting_input {
+            (
+                Color32::from_rgb(186, 118, 18),
+                Color32::WHITE,
+                if is_en {
+                    "⌨ Waiting for input"
+                } else {
+                    "⌨ In attesa di input"
+                },
+            )
+        } else if interp.finished {
+            (
+                Color32::from_rgb(32, 116, 74),
+                Color32::WHITE,
+                if is_en {
+                    "✓ Execution finished"
+                } else {
+                    "✓ Esecuzione terminata"
+                },
+            )
+        } else if self.running_auto && !self.paused {
+            (
+                Color32::from_rgb(30, 96, 178),
+                Color32::WHITE,
+                if is_en {
+                    "▶ Running…"
+                } else {
+                    "▶ In esecuzione…"
+                },
+            )
+        } else {
+            (
+                Color32::from_rgb(68, 82, 108),
+                Color32::WHITE,
+                if is_en { "⏸ Paused" } else { "⏸ In pausa" },
+            )
+        };
+
+        egui::TopBottomPanel::top("fg_mobile_exec_banner")
+            .frame(
+                egui::Frame::new()
+                    .fill(bg)
+                    .inner_margin(egui::Margin::symmetric(10, 6)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(status_lbl).color(fg).strong().size(13.5));
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let stop_lbl = if is_en { "✕ Exit" } else { "✕ Chiudi" };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(stop_lbl).color(Color32::WHITE).size(12.5),
+                                )
+                                .fill(Color32::from_rgba_unmultiplied(0, 0, 0, 75))
+                                .min_size(Vec2::new(0.0, 30.0))
+                                .corner_radius(CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            self.stop_execution();
+                            self.mobile_tab = MobileTab::Flow;
+                        }
+
+                        if self.mobile_tab != MobileTab::Flow {
+                            let back_lbl = if is_en {
+                                "← Flowchart"
+                            } else {
+                                "← Diagramma"
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(back_lbl)
+                                            .color(Color32::from_rgb(20, 24, 32))
+                                            .strong()
+                                            .size(13.0),
+                                    )
+                                    .fill(Color32::from_rgb(245, 248, 255))
+                                    .min_size(Vec2::new(0.0, 30.0))
+                                    .corner_radius(CornerRadius::same(8)),
+                                )
+                                .clicked()
+                            {
+                                self.mobile_tab = MobileTab::Flow;
+                            }
+                        } else {
+                            let console_lbl = if waiting_input {
+                                if is_en {
+                                    "⌨ Answer →"
+                                } else {
+                                    "⌨ Rispondi →"
+                                }
+                            } else {
+                                "▶ Console"
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(console_lbl)
+                                            .color(Color32::from_rgb(20, 24, 32))
+                                            .strong()
+                                            .size(13.0),
+                                    )
+                                    .fill(Color32::from_rgb(245, 248, 255))
+                                    .min_size(Vec2::new(0.0, 30.0))
+                                    .corner_radius(CornerRadius::same(8)),
+                                )
+                                .clicked()
+                            {
+                                self.mobile_tab = MobileTab::Console;
+                                self.console_focus_needed = true;
+                            }
+                        }
+                    });
+                });
+            });
     }
 
     fn render_mobile_top_bar(&mut self, ctx: &egui::Context) {
@@ -402,21 +546,31 @@ impl FlowApp {
         } else {
             Color32::from_rgb(210, 218, 230)
         };
-        let active_bg = Color32::from_rgb(44, 114, 214);
+        let active_fill = if self.palette.is_dark() {
+            Color32::from_rgba_unmultiplied(64, 138, 240, 56)
+        } else {
+            Color32::from_rgba_unmultiplied(44, 114, 214, 34)
+        };
+        let active_stroke = Color32::from_rgb(76, 152, 255);
         let diag_count = self.diagnostics.len();
 
         let mut tabs: Vec<(MobileTab, &str, &str, Option<Color32>)> = vec![
-            (MobileTab::Flow, "📐", "Flow", None),
+            (
+                MobileTab::Flow,
+                "📐",
+                if is_en { "Flow" } else { "Diagramma" },
+                None,
+            ),
             (
                 MobileTab::Console,
                 "▶",
                 "Console",
-                waiting_input.then_some(Color32::from_rgb(240, 165, 30)),
+                waiting_input.then_some(Color32::from_rgb(245, 175, 40)),
             ),
             (
                 MobileTab::Vars,
                 "📊",
-                if is_en { "Vars" } else { "Var" },
+                if is_en { "Vars" } else { "Variabili" },
                 None,
             ),
         ];
@@ -432,7 +586,7 @@ impl FlowApp {
             MobileTab::Tools,
             "🛠",
             if is_en { "Tools" } else { "Extra" },
-            (diag_count > 0).then_some(Color32::from_rgb(225, 75, 75)),
+            (diag_count > 0).then_some(Color32::from_rgb(235, 85, 85)),
         ));
 
         egui::TopBottomPanel::bottom("fg_mobile_bottom_nav")
@@ -442,12 +596,22 @@ impl FlowApp {
                     .inner_margin(egui::Margin {
                         left: 6,
                         right: 6,
-                        top: 6,
+                        top: 5,
                         bottom: bottom_inset,
                     })
                     .stroke(Stroke::new(1.0_f32, border_col)),
             )
             .show(ctx, |ui| {
+                if !self.status.trim().is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&self.status)
+                                .size(11.5)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    });
+                    ui.add_space(3.0);
+                }
                 let count = tabs.len() as f32;
                 let item_w = ((ui.available_width() - 6.0 * (count - 1.0)) / count).max(52.0);
                 ui.horizontal(|ui| {
@@ -460,23 +624,25 @@ impl FlowApp {
                             format!("{icon}\n{label}")
                         };
                         let rich = if active {
-                            RichText::new(text)
-                                .color(Color32::WHITE)
-                                .strong()
-                                .size(12.5)
+                            RichText::new(text).color(active_stroke).strong().size(12.0)
                         } else if let Some(bcol) = badge {
-                            RichText::new(text).color(bcol).strong().size(12.5)
+                            RichText::new(text).color(bcol).strong().size(12.0)
                         } else {
-                            RichText::new(text).size(12.5)
+                            RichText::new(text).size(12.0)
                         };
                         let btn = egui::Button::new(rich)
                             .fill(if active {
-                                active_bg
+                                active_fill
                             } else {
                                 Color32::TRANSPARENT
                             })
+                            .stroke(if active {
+                                Stroke::new(1.2_f32, active_stroke)
+                            } else {
+                                Stroke::NONE
+                            })
                             .min_size(Vec2::new(item_w, 48.0))
-                            .corner_radius(CornerRadius::same(10));
+                            .corner_radius(CornerRadius::same(12));
                         if ui.add(btn).clicked() {
                             self.mobile_tab = tab;
                             if tab == MobileTab::Console {
@@ -492,9 +658,16 @@ impl FlowApp {
         let is_en = self.lang.is_en();
         match self.mobile_tab {
             MobileTab::Flow => {
+                // Supporto pinch-to-zoom a due dita sul diagramma
+                let zoom_delta = ctx.input(|i| i.zoom_delta());
+                if (zoom_delta - 1.0).abs() > 0.005 {
+                    self.zoom = (self.zoom * zoom_delta).clamp(0.45, 2.2);
+                }
+
                 let mut actions = Vec::new();
                 let mut move_request = None;
                 let mut toggle_collapse: Option<usize> = None;
+                let mut fab_add_block = false;
                 let exec_id = self
                     .interp
                     .as_ref()
@@ -563,7 +736,47 @@ impl FlowApp {
                         let res = render_res_ex.base;
                         actions = res.actions;
                         move_request = res.move_request;
+
+                        // Pulsante fluttuante "+ Blocco" in basso a destra per inserimento rapido touch
+                        let vp = scroll_out.inner_rect;
+                        let fab_size = Vec2::new(118.0, 44.0);
+                        let fab_pos = Pos2::new(
+                            vp.right() - fab_size.x - 14.0,
+                            vp.bottom() - fab_size.y - 14.0,
+                        );
+                        let fab_rect = egui::Rect::from_min_size(fab_pos, fab_size);
+                        let fab_lbl = if is_en { "＋ Block" } else { "＋ Blocco" };
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(fab_rect), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(fab_lbl)
+                                            .color(Color32::WHITE)
+                                            .strong()
+                                            .size(15.0),
+                                    )
+                                    .fill(Color32::from_rgb(44, 114, 214))
+                                    .min_size(fab_size)
+                                    .corner_radius(CornerRadius::same(22)),
+                                )
+                                .clicked()
+                            {
+                                fab_add_block = true;
+                            }
+                        });
                     });
+
+                if fab_add_block {
+                    let end_idx = self.program.functions[self.current_func].body.len();
+                    self.context_menu = None;
+                    self.insert_popup = Some(InsertPopup {
+                        loc: InsertLocation {
+                            parent: None,
+                            index: end_idx,
+                        },
+                        pos: ctx.screen_rect().center(),
+                    });
+                }
 
                 if let Some(cid) = toggle_collapse {
                     if !self.collapsed_blocks.remove(&cid) {

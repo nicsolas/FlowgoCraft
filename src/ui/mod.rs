@@ -274,6 +274,7 @@ pub struct FlowApp {
     pub(crate) mobile_vars_subtab: MobileVarsSubtab,
     pub(crate) mobile_tools_subtab: MobileToolsSubtab,
     pub(crate) show_mobile_menu: bool,
+    pub(crate) mobile_was_waiting_input: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) mobile_file_modal: Option<MobileFileModal>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -453,6 +454,7 @@ impl FlowApp {
             mobile_vars_subtab: MobileVarsSubtab::Variables,
             mobile_tools_subtab: MobileToolsSubtab::Turtle,
             show_mobile_menu: false,
+            mobile_was_waiting_input: false,
             #[cfg(not(target_arch = "wasm32"))]
             mobile_file_modal: None,
             #[cfg(not(target_arch = "wasm32"))]

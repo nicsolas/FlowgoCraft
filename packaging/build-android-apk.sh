@@ -6,7 +6,7 @@ cd "$ROOT_DIR"
 
 OUT_APK="${1:-flowgocraft-android-arm64.apk}"
 VERSION_NAME="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-VERSION_CODE="${ANDROID_VERSION_CODE:-802}"
+VERSION_CODE="${ANDROID_VERSION_CODE:-803}"
 
 ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [ -z "$ANDROID_SDK" ] || [ ! -d "$ANDROID_SDK" ]; then

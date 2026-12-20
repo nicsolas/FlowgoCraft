@@ -21,235 +21,243 @@ impl FlowApp {
         let mut paste_clicked = false;
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
-        egui::Window::new(t.insert_title)
+        let mobile = crate::ui::mobile::is_mobile_layout(ctx.screen_rect().width());
+        let mut win = egui::Window::new(t.insert_title)
             .id(Id::new("fg_insert_popup"))
-            .fixed_pos(popup.pos)
             .collapsible(false)
             .resizable(false)
-            .title_bar(true)
-            .show(ctx, |ui| {
-                ui.set_min_width(250.0);
-                let sz = Vec2::new(112.0, 32.0);
+            .title_bar(true);
+        if mobile {
+            let max_w = (ctx.screen_rect().width() - 24.0).clamp(260.0, 380.0);
+            win = win
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .default_width(max_w)
+                .max_width(max_w);
+        } else {
+            win = win.fixed_pos(popup.pos);
+        }
 
-                ui.label(egui::RichText::new(t.insert_sec_io).small().strong());
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "input", t.shape_input, sz, &self.palette).clicked() {
-                        chosen = Some((
-                            StmtKind::Input {
-                                variable: String::new(),
-                            },
-                            true,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "output", t.shape_output, sz, &self.palette).clicked() {
-                        chosen = Some((
-                            StmtKind::Output {
-                                expression: String::new(),
-                                newline: true,
-                            },
-                            true,
-                        ));
-                    }
-                });
+        win.show(ctx, |ui| {
+            ui.set_min_width(if mobile { 260.0 } else { 250.0 });
+            let sz = if mobile {
+                Vec2::new(124.0, 40.0)
+            } else {
+                Vec2::new(112.0, 32.0)
+            };
 
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(t.insert_sec_vars).small().strong());
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "declare", t.shape_declare, sz, &self.palette).clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::Declare {
-                                names: Vec::new(),
-                                var_type: VarType::Integer,
-                                is_array: false,
-                                array_size: String::new(),
-                                array_cols: String::new(),
-                            },
-                            true,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "assign", t.shape_assign, sz, &self.palette).clicked() {
-                        chosen = Some((
-                            StmtKind::Assign {
-                                variable: String::new(),
-                                expression: String::new(),
-                            },
-                            true,
-                        ));
-                    }
-                });
+            ui.label(egui::RichText::new(t.insert_sec_io).small().strong());
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "input", t.shape_input, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::Input {
+                            variable: String::new(),
+                        },
+                        true,
+                    ));
+                }
+                if draw_mini_shape(ui, "output", t.shape_output, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::Output {
+                            expression: String::new(),
+                            newline: true,
+                        },
+                        true,
+                    ));
+                }
+            });
 
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(t.insert_sec_ctrl).small().strong());
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "if", t.shape_if_popup, sz, &self.palette).clicked() {
-                        chosen = Some((
-                            StmtKind::If {
-                                condition: String::new(),
-                                true_branch: Vec::new(),
-                                false_branch: Vec::new(),
-                            },
-                            true,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "while", t.shape_while_popup, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::While {
-                                condition: String::new(),
-                                body: Vec::new(),
-                            },
-                            true,
-                        ));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "for", t.shape_for_popup, sz, &self.palette).clicked() {
-                        chosen = Some((
-                            StmtKind::For {
-                                variable: String::new(),
-                                start: "1".into(),
-                                end: "10".into(),
-                                direction: ForDirection::Increasing,
-                                step: "1".into(),
-                                body: Vec::new(),
-                            },
-                            true,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "do", t.shape_do_popup, sz, &self.palette).clicked() {
-                        chosen = Some((
-                            StmtKind::Do {
-                                condition: String::new(),
-                                body: Vec::new(),
-                            },
-                            true,
-                        ));
-                    }
-                });
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(t.insert_sec_vars).small().strong());
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "declare", t.shape_declare, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::Declare {
+                            names: Vec::new(),
+                            var_type: VarType::Integer,
+                            is_array: false,
+                            array_size: String::new(),
+                            array_cols: String::new(),
+                        },
+                        true,
+                    ));
+                }
+                if draw_mini_shape(ui, "assign", t.shape_assign, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::Assign {
+                            variable: String::new(),
+                            expression: String::new(),
+                        },
+                        true,
+                    ));
+                }
+            });
 
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(t.insert_sec_more).small().strong());
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "call", t.shape_call, sz, &self.palette).clicked() {
-                        chosen = Some((
-                            StmtKind::Call {
-                                expression: String::new(),
-                            },
-                            true,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "comment", t.shape_comment, sz, &self.palette).clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::Comment {
-                                text: String::new(),
-                            },
-                            true,
-                        ));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "breakpoint", t.shape_breakpoint, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::Breakpoint {
-                                condition: String::new(),
-                            },
-                            false,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "turtle_fwd", t.shape_turtle_fwd, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::TurtleForward {
-                                distance: "50".into(),
-                                pen_down: true,
-                            },
-                            true,
-                        ));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "turtle_turn", t.shape_turtle_turn, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::TurtleTurn {
-                                angle: "90".into(),
-                                direction: TurnDirection::Right,
-                            },
-                            true,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "turtle_home", t.shape_turtle_home, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((StmtKind::TurtleHome, false));
-                    }
-                });
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(t.insert_sec_ctrl).small().strong());
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "if", t.shape_if_popup, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::If {
+                            condition: String::new(),
+                            true_branch: Vec::new(),
+                            false_branch: Vec::new(),
+                        },
+                        true,
+                    ));
+                }
+                if draw_mini_shape(ui, "while", t.shape_while_popup, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::While {
+                            condition: String::new(),
+                            body: Vec::new(),
+                        },
+                        true,
+                    ));
+                }
+            });
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "for", t.shape_for_popup, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::For {
+                            variable: String::new(),
+                            start: "1".into(),
+                            end: "10".into(),
+                            direction: ForDirection::Increasing,
+                            step: "1".into(),
+                            body: Vec::new(),
+                        },
+                        true,
+                    ));
+                }
+                if draw_mini_shape(ui, "do", t.shape_do_popup, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::Do {
+                            condition: String::new(),
+                            body: Vec::new(),
+                        },
+                        true,
+                    ));
+                }
+            });
 
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(t.insert_sec_file_io).small().strong());
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "file_open", t.shape_file_open, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::Open {
-                                expression: "\"dati.txt\"".into(),
-                                mode: FileMode::Read,
-                            },
-                            true,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "file_close", t.shape_file_close, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((StmtKind::Close, false));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if draw_mini_shape(ui, "file_read", t.shape_file_read, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::Read {
-                                variable: String::new(),
-                            },
-                            true,
-                        ));
-                    }
-                    if draw_mini_shape(ui, "file_write", t.shape_file_write, sz, &self.palette)
-                        .clicked()
-                    {
-                        chosen = Some((
-                            StmtKind::Write {
-                                expression: String::new(),
-                            },
-                            true,
-                        ));
-                    }
-                });
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(t.insert_sec_more).small().strong());
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "call", t.shape_call, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::Call {
+                            expression: String::new(),
+                        },
+                        true,
+                    ));
+                }
+                if draw_mini_shape(ui, "comment", t.shape_comment, sz, &self.palette).clicked() {
+                    chosen = Some((
+                        StmtKind::Comment {
+                            text: String::new(),
+                        },
+                        true,
+                    ));
+                }
+            });
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "breakpoint", t.shape_breakpoint, sz, &self.palette)
+                    .clicked()
+                {
+                    chosen = Some((
+                        StmtKind::Breakpoint {
+                            condition: String::new(),
+                        },
+                        false,
+                    ));
+                }
+                if draw_mini_shape(ui, "turtle_fwd", t.shape_turtle_fwd, sz, &self.palette)
+                    .clicked()
+                {
+                    chosen = Some((
+                        StmtKind::TurtleForward {
+                            distance: "50".into(),
+                            pen_down: true,
+                        },
+                        true,
+                    ));
+                }
+            });
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "turtle_turn", t.shape_turtle_turn, sz, &self.palette)
+                    .clicked()
+                {
+                    chosen = Some((
+                        StmtKind::TurtleTurn {
+                            angle: "90".into(),
+                            direction: TurnDirection::Right,
+                        },
+                        true,
+                    ));
+                }
+                if draw_mini_shape(ui, "turtle_home", t.shape_turtle_home, sz, &self.palette)
+                    .clicked()
+                {
+                    chosen = Some((StmtKind::TurtleHome, false));
+                }
+            });
 
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(self.clipboard.is_some(), egui::Button::new(t.paste))
-                        .clicked()
-                    {
-                        paste_clicked = true;
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(t.insert_sec_file_io).small().strong());
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "file_open", t.shape_file_open, sz, &self.palette).clicked()
+                {
+                    chosen = Some((
+                        StmtKind::Open {
+                            expression: "\"dati.txt\"".into(),
+                            mode: FileMode::Read,
+                        },
+                        true,
+                    ));
+                }
+                if draw_mini_shape(ui, "file_close", t.shape_file_close, sz, &self.palette)
+                    .clicked()
+                {
+                    chosen = Some((StmtKind::Close, false));
+                }
+            });
+            ui.horizontal(|ui| {
+                if draw_mini_shape(ui, "file_read", t.shape_file_read, sz, &self.palette).clicked()
+                {
+                    chosen = Some((
+                        StmtKind::Read {
+                            variable: String::new(),
+                        },
+                        true,
+                    ));
+                }
+                if draw_mini_shape(ui, "file_write", t.shape_file_write, sz, &self.palette)
+                    .clicked()
+                {
+                    chosen = Some((
+                        StmtKind::Write {
+                            expression: String::new(),
+                        },
+                        true,
+                    ));
+                }
+            });
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(self.clipboard.is_some(), egui::Button::new(t.paste))
+                    .clicked()
+                {
+                    paste_clicked = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(t.cancel).clicked() {
+                        close = true;
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(t.cancel).clicked() {
-                            close = true;
-                        }
-                    });
                 });
             });
+        });
 
         if let Some((kind, open_ed)) = chosen {
             self.insert_popup = None;
